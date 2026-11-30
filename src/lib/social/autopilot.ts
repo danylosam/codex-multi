@@ -7,6 +7,8 @@ export type AutopilotRule = {
   platform: 'instagram' | 'facebook'
   theme: string
   visual_style: string | null
+  model_id: string
+  aspect_ratio: string
   start_hour: number
   end_hour: number
   interval_hours: number
@@ -41,7 +43,6 @@ function buildScheduledSlots(rule: AutopilotRule, dateStr: string, minHourExclus
   for (let hour = start; hour <= end; hour += step) {
     if (minHourExclusive !== null && hour <= minHourExclusive) continue
     const hh = String(hour).padStart(2, '0')
-    // Horário de Brasília fixo (UTC-03:00)
     slots.push(`${dateStr}T${hh}:00:00-03:00`)
   }
   return slots
@@ -50,17 +51,44 @@ function buildScheduledSlots(rule: AutopilotRule, dateStr: string, minHourExclus
 async function generateBatchPosts(theme: string, visualStyle: string | null, count: number) {
   const styleHint = visualStyle?.trim() || 'Minimalist 3D futuristic dark glass aesthetic, clean editorial lighting, 4k'
   const prompt = `Crie exatamente ${count} ideias distintas e complementares de posts para Instagram sobre o tema: "${theme}".
-Regras obrigatórias:
-- Responda APENAS com um array JSON válido, sem markdown, sem explicações antes ou depois.
-- Formato exato: [{"caption": "legenda em português com gancho forte, conteúdo prático e hashtags relevantes", "visual_prompt": "prompt visual detalhado em inglês no estilo: ${styleHint}"}]
-- Cada item deve abordar um ângulo diferente do tema para não haver repetição ao longo do dia.`
+Responda APENAS com um array JSON válido no formato:
+[
+  {
+    "caption": "legenda persuasiva em português com gancho forte, conteúdo prático e 3 hashtags",
+    "visual_prompt": "detailed visual prompt in English in the style: ${styleHint}"
+  }
+]`
 
-  const result = await generateSherpaReply('social-copywriter', [{ role: 'user', content: prompt }])
-  if ('error' in result) {
-    throw new Error(result.error)
+  const apiKey = process.env.GEMINI_API_KEY
+  if (apiKey) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.8,
+          },
+        }),
+      }
+    )
+
+    if (res.ok) {
+      const data = await res.json()
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '[]'
+      const parsed = JSON.parse(text) as Array<{ caption?: string; visual_prompt?: string }>
+      const valid = parsed.filter((item) => item.caption && item.visual_prompt)
+      if (valid.length > 0) return valid
+    }
   }
 
-  const raw = result.reply.trim()
+  const result = await generateSherpaReply('default', [{ role: 'user', content: prompt }])
+  if ('error' in result) throw new Error(result.error)
+
+  const raw = result.reply.replace(/```json|```/gi, '').trim()
   const jsonStart = raw.indexOf('[')
   const jsonEnd = raw.lastIndexOf(']')
   if (jsonStart === -1 || jsonEnd === -1) {
@@ -103,6 +131,8 @@ export async function generateQueueForRule(
       platform: rule.platform,
       visual_prompt: item.visual_prompt!.trim(),
       caption: item.caption!.trim(),
+      model_id: rule.model_id || 'auto',
+      aspect_ratio: rule.aspect_ratio || '4:5',
       scheduled_for: new Date(scheduledFor).toISOString(),
       status: 'pending',
     }

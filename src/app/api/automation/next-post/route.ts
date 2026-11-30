@@ -40,5 +40,7 @@ export async function GET(request: Request) {
     platform: nextPost.platform,
     caption: nextPost.caption,
     visual_prompt: nextPost.visual_prompt,
+    model_id: nextPost.model_id ?? 'auto',
+    aspect_ratio: nextPost.aspect_ratio ?? '4:5',
   });
 }

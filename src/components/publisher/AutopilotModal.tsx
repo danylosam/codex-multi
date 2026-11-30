@@ -3,13 +3,14 @@
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { createAutopilotRule } from '@/app/(private)/workspace/publisher/actions'
+import { ASPECT_RATIOS, IMAGE_MODELS, STYLE_PRESETS } from '@/lib/ai/models'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { Bot, LoaderCircle } from 'lucide-react'
+import { Bot, Coins, LoaderCircle, Sparkles } from 'lucide-react'
 
 const hours = Array.from({ length: 24 }, (_, i) => ({
   value: String(i),
@@ -19,6 +20,9 @@ const hours = Array.from({ length: 24 }, (_, i) => ({
 export function AutopilotModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [pending, setPending] = useState(false)
   const [platform, setPlatform] = useState('instagram')
+  const [modelId, setModelId] = useState('auto')
+  const [aspectRatio, setAspectRatio] = useState('4:5')
+  const [visualStyle, setVisualStyle] = useState('')
   const [startHour, setStartHour] = useState('6')
   const [endHour, setEndHour] = useState('12')
   const [intervalHours, setIntervalHours] = useState('1')
@@ -47,11 +51,46 @@ export function AutopilotModal({ open, onOpenChange }: { open: boolean; onOpenCh
           </div>
           <DialogTitle className="text-xl">Configurar Piloto Automático</DialogTitle>
           <DialogDescription>
-            A IA criará legendas e prompts visuais exclusivos diariamente dentro da janela escolhida e enviará automaticamente para o Make publicar.
+            Escolha o motor visual, a proporção e o tema. A IA cria e abastece sua fila todos os dias automaticamente.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Modelo de Imagem</Label>
+              <Select value={modelId} onValueChange={(v) => v && setModelId(v)}>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {IMAGE_MODELS.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      <span className="flex items-center gap-2">
+                        <span>{m.name}</span>
+                        <span className="inline-flex items-center gap-0.5 text-xs text-amber-500">
+                          <Coins className="size-3" /> {m.credits}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <input type="hidden" name="model_id" value={modelId} />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Proporção</Label>
+              <Select value={aspectRatio} onValueChange={(v) => v && setAspectRatio(v)}>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ASPECT_RATIOS.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <input type="hidden" name="aspect_ratio" value={aspectRatio} />
+            </div>
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Canal</Label>
@@ -117,16 +156,31 @@ export function AutopilotModal({ open, onOpenChange }: { open: boolean; onOpenCh
               name="theme"
               required
               rows={3}
-              placeholder="Ex.: Dicas práticas de inteligência artificial, produtividade e automação para empreendedores e criadores digitais"
+              placeholder="Ex.: Dicas práticas de inteligência artificial, produtividade e automação para empreendedores"
             />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="visual_style">Direção visual das artes (em inglês, opcional)</Label>
+            <Label htmlFor="visual_style">Direção visual das artes</Label>
+            <div className="flex flex-wrap gap-1.5 pb-1">
+              {STYLE_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setVisualStyle(preset.prompt)}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                >
+                  <Sparkles className="size-3 text-primary" />
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <Input
               id="visual_style"
               name="visual_style"
-              placeholder="Ex.: Minimalist 3D futuristic dark glass, glowing indigo accents, ultra clean SaaS aesthetic, 4k"
+              value={visualStyle}
+              onChange={(e) => setVisualStyle(e.target.value)}
+              placeholder="Escolha um atalho acima ou descreva o estilo visual..."
             />
           </div>
 

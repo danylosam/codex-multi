@@ -1,10 +1,9 @@
 'use server'
 
-import { generateQueueForRule, type AutopilotRule } from '@/lib/social/autopilot'
-
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { generateSherpaReply } from '@/lib/ai/sherpa-service'
+import { generateQueueForRule, type AutopilotRule } from '@/lib/social/autopilot'
 
 const bucket = 'social-assets'
 const maxImageSize = 10 * 1024 * 1024
@@ -31,6 +30,8 @@ export async function createSocialPost(formData: FormData) {
   const caption = String(formData.get('caption') ?? '').trim()
   const platform = String(formData.get('platform') ?? 'instagram')
   const visualPrompt = String(formData.get('prompt_image') ?? '').trim()
+  const modelId = String(formData.get('model_id') ?? 'auto').trim()
+  const aspectRatio = String(formData.get('aspect_ratio') ?? '4:5').trim()
   const scheduledInput = String(formData.get('scheduled_at') ?? '').trim()
   const scheduleRequired = formData.get('schedule_required') === 'true'
   const file = formData.get('image')
@@ -73,6 +74,8 @@ export async function createSocialPost(formData: FormData) {
     user_id: user.id,
     platform,
     visual_prompt: visualPrompt || 'Editorial modern minimalist visual matching caption',
+    model_id: modelId,
+    aspect_ratio: aspectRatio,
     caption,
     image_url: imageUrl,
     scheduled_for: scheduledFor,
@@ -126,11 +129,14 @@ export async function deleteSocialPost(postId: string) {
   revalidatePath('/workspace/publisher')
   return { success: true }
 }
+
 export async function createAutopilotRule(formData: FormData) {
   const { supabase, user } = await getUser()
   const platform = String(formData.get('platform') ?? 'instagram')
   const theme = String(formData.get('theme') ?? '').trim()
   const visualStyle = String(formData.get('visual_style') ?? '').trim()
+  const modelId = String(formData.get('model_id') ?? 'auto').trim()
+  const aspectRatio = String(formData.get('aspect_ratio') ?? '4:5').trim()
   const startHour = Number(formData.get('start_hour') ?? 6)
   const endHour = Number(formData.get('end_hour') ?? 12)
   const intervalHours = Number(formData.get('interval_hours') ?? 1)
@@ -145,6 +151,8 @@ export async function createAutopilotRule(formData: FormData) {
       platform,
       theme,
       visual_style: visualStyle || null,
+      model_id: modelId,
+      aspect_ratio: aspectRatio,
       start_hour: startHour,
       end_hour: endHour,
       interval_hours: intervalHours,
@@ -160,7 +168,6 @@ export async function createAutopilotRule(formData: FormData) {
       targetOffsetDays: 0,
       onlyFutureHoursToday: true,
     })
-    // Se já passou do horário de hoje, já abastece os horários de amanhã imediatamente
     if (todayRes.created === 0) {
       await generateQueueForRule(
         supabase,
