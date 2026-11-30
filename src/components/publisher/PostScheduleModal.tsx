@@ -3,95 +3,217 @@
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { createSocialPost, generateSocialCaption } from '@/app/(private)/workspace/publisher/actions'
+import { ASPECT_RATIOS, IMAGE_MODELS, STYLE_PRESETS } from '@/lib/ai/models'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { CalendarClock, LoaderCircle, Sparkles } from 'lucide-react'
+import { Textarea } from '@/components/ui/textarea'
+import { CalendarClock, Coins, LoaderCircle, Send, Sparkles, Wand2 } from 'lucide-react'
 
-export function PostScheduleModal({ open, onOpenChange, intent }: { open: boolean; onOpenChange: (open: boolean) => void; intent: 'create' | 'schedule' }) {
+export function PostScheduleModal({
+  open,
+  onOpenChange,
+  intent,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  intent: 'create' | 'schedule'
+}) {
   const [pending, setPending] = useState(false)
-  const [drafting, setDrafting] = useState(false)
+  const [generatingCaption, setGeneratingCaption] = useState(false)
   const [platform, setPlatform] = useState('instagram')
+  const [modelId, setModelId] = useState('auto')
+  const [aspectRatio, setAspectRatio] = useState('4:5')
   const [caption, setCaption] = useState('')
+  const [promptImage, setPromptImage] = useState('')
   const [briefing, setBriefing] = useState('')
+
+  async function handleGenerateCaption() {
+    setGeneratingCaption(true)
+    const res = await generateSocialCaption(briefing || promptImage)
+    setGeneratingCaption(false)
+    if (res.error) {
+      toast.error('Não foi possível gerar a legenda', { description: res.error })
+      return
+    }
+    if (res.caption) {
+      setCaption(res.caption)
+      toast.success('Legenda gerada pelo Sherpa!')
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setPending(true)
-    const result = await createSocialPost(new FormData(event.currentTarget))
+    const formData = new FormData(event.currentTarget)
+    formData.set('caption', caption)
+    formData.set('prompt_image', promptImage)
+    const result = await createSocialPost(formData)
     setPending(false)
+
     if (result.error) {
-      toast.error('Não foi possível criar o post', { description: result.error })
+      toast.error('Erro ao salvar publicação', { description: result.error })
       return
     }
-    toast.success('Post adicionado à esteira do Make')
+
+    toast.success(intent === 'schedule' ? 'Publicação agendada!' : 'Post enviado para a fila!')
+    setCaption('')
+    setPromptImage('')
+    setBriefing('')
     onOpenChange(false)
   }
 
-  async function handleDraftCaption() {
-    setDrafting(true)
-    const result = await generateSocialCaption(briefing)
-    setDrafting(false)
-    if ('error' in result) toast.error('O Sherpa não conseguiu gerar a legenda', { description: result.error })
-    else { setCaption(result.caption); toast.success('Legenda criada pelo Sherpa') }
-  }
-
-  function handleOpenChange(nextOpen: boolean) {
-    if (!nextOpen) {
-      setCaption('')
-      setBriefing('')
-      setPlatform('instagram')
-    }
-    onOpenChange(nextOpen)
-  }
-
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader className="pr-8">
-          <div className="mb-1 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Sparkles className="size-5" /></div>
-          <DialogTitle className="text-xl">{intent === 'schedule' ? 'Agendar publicação' : 'Preparar publicação'}</DialogTitle>
-          <DialogDescription>Descreva o briefing visual para a IA criar a arte automaticamente no Make ou envie uma imagem própria.</DialogDescription>
+          <div className="mb-1 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            {intent === 'schedule' ? <CalendarClock className="size-5" /> : <Sparkles className="size-5" />}
+          </div>
+          <DialogTitle className="text-xl">
+            {intent === 'schedule' ? 'Agendar publicação' : 'Novo post com Sherpa'}
+          </DialogTitle>
+          <DialogDescription>
+            Escolha o motor visual, a proporção e o conteúdo. Se não enviar imagem própria, a IA gera a arte automaticamente.
+          </DialogDescription>
         </DialogHeader>
+
         <form onSubmit={handleSubmit} className="space-y-5">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <div className="space-y-2">
-              <Label htmlFor="platform">Canal</Label>
-              <Select value={platform} onValueChange={(value) => value && setPlatform(value)}>
-                <SelectTrigger id="platform" className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="instagram">Instagram</SelectItem><SelectItem value="facebook">Facebook Page</SelectItem></SelectContent>
+              <Label>Canal</Label>
+              <Select value={platform} onValueChange={(v) => v && setPlatform(v)}>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="instagram">Instagram</SelectItem>
+                  <SelectItem value="facebook">Facebook Page</SelectItem>
+                </SelectContent>
               </Select>
               <input type="hidden" name="platform" value={platform} />
             </div>
+
             <div className="space-y-2">
-              <Label htmlFor="scheduled_at">Agendar para {intent === 'create' && <span className="font-normal text-muted-foreground">(vazio = imediato)</span>}</Label>
-              <Input id="scheduled_at" name="scheduled_at" type="datetime-local" required={intent === 'schedule'} min={new Date(Date.now() + 60_000).toISOString().slice(0, 16)} />
-              {intent === 'schedule' && <input type="hidden" name="schedule_required" value="true" />}
+              <Label>Modelo de Imagem</Label>
+              <Select value={modelId} onValueChange={(v) => v && setModelId(v)}>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {IMAGE_MODELS.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      <span className="flex items-center gap-2">
+                        <span>{m.name}</span>
+                        <span className="inline-flex items-center gap-0.5 text-xs text-amber-500">
+                          <Coins className="size-3" /> {m.credits}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <input type="hidden" name="model_id" value={modelId} />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Proporção</Label>
+              <Select value={aspectRatio} onValueChange={(v) => v && setAspectRatio(v)}>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ASPECT_RATIOS.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <input type="hidden" name="aspect_ratio" value={aspectRatio} />
             </div>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="prompt_image">Prompt Visual para IA <span className="font-normal text-muted-foreground">(usado pelo Make para gerar a arte)</span></Label>
-            <Input id="prompt_image" name="prompt_image" placeholder="Ex.: Minimalist 3D futuristic dark glass command center, ultra clean SaaS aesthetic, 4k" />
+
+          <div className="space-y-2 rounded-xl border border-border bg-muted/30 p-3.5">
+            <Label htmlFor="briefing" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Assistente Sherpa (opcional)
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id="briefing"
+                value={briefing}
+                onChange={(e) => setBriefing(e.target.value)}
+                placeholder="Descreva o objetivo do post para o Sherpa redigir a legenda..."
+              />
+              <Button type="button" variant="secondary" onClick={handleGenerateCaption} disabled={generatingCaption}>
+                {generatingCaption ? <LoaderCircle className="size-4 animate-spin" /> : <><Wand2 className="size-4" />Gerar</>}
+              </Button>
+            </div>
           </div>
+
           <div className="space-y-2">
-            <Label htmlFor="image">Ou envie uma imagem própria <span className="font-normal text-muted-foreground">(opcional)</span></Label>
-            <Input id="image" name="image" type="file" accept="image/jpeg,image/png,image/webp" className="h-11 file:mr-3" />
+            <Label htmlFor="caption">Legenda da publicação</Label>
+            <Textarea
+              id="caption"
+              name="caption"
+              required
+              rows={4}
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              placeholder="Escreva a legenda ou gere acima com o Sherpa..."
+            />
           </div>
+
           <div className="space-y-2">
-            <Label htmlFor="briefing">Contexto da publicação</Label>
-            <Textarea id="briefing" value={briefing} onChange={(event) => setBriefing(event.target.value)} rows={2} maxLength={2500} placeholder="Produto, público, benefício e objetivo do post…" />
-            <Button type="button" variant="outline" size="sm" onClick={handleDraftCaption} disabled={drafting || pending}><Sparkles />{drafting ? 'Sherpa escrevendo…' : 'Rascunhar legenda com Sherpa'}</Button>
+            <Label htmlFor="prompt_image">Prompt visual para IA (se não enviar arquivo)</Label>
+            <div className="flex flex-wrap gap-1.5 pb-1">
+              {STYLE_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setPromptImage((prev) => (prev ? `${prev}, ${preset.prompt}` : preset.prompt))}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                >
+                  <Sparkles className="size-3 text-primary" />
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <Textarea
+              id="prompt_image"
+              name="prompt_image"
+              rows={2}
+              value={promptImage}
+              onChange={(e) => setPromptImage(e.target.value)}
+              placeholder="Descreva a cena visual (em português ou inglês)..."
+            />
           </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between"><Label htmlFor="caption">Legenda</Label><span className="text-xs text-muted-foreground">Ajustável depois</span></div>
-            <Textarea id="caption" name="caption" value={caption} onChange={(event) => setCaption(event.target.value)} required maxLength={2200} rows={5} placeholder="Escreva a legenda ou peça ao Sherpa para criar um rascunho…" />
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="image">Ou envie imagem própria (opcional)</Label>
+              <Input id="image" name="image" type="file" accept="image/png,image/jpeg,image/webp" />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="scheduled_at">
+                {intent === 'schedule' ? 'Data e hora do agendamento' : 'Agendar para (vazio = agora)'}
+              </Label>
+              <Input
+                id="scheduled_at"
+                name="scheduled_at"
+                type="datetime-local"
+                required={intent === 'schedule'}
+              />
+              <input type="hidden" name="schedule_required" value={intent === 'schedule' ? 'true' : 'false'} />
+            </div>
           </div>
+
           <div className="flex justify-end gap-2 border-t border-border pt-4">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-            <Button type="submit" disabled={pending}>{pending ? <><LoaderCircle className="animate-spin" />Salvando…</> : intent === 'schedule' ? <><CalendarClock />Agendar post</> : <><CalendarClock />Adicionar à esteira</>}</Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? (
+                <><LoaderCircle className="animate-spin" />Salvando…</>
+              ) : intent === 'schedule' ? (
+                <><CalendarClock />Confirmar agendamento</>
+              ) : (
+                <><Send />Enviar para fila</>
+              )}
+            </Button>
           </div>
         </form>
       </DialogContent>

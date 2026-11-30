@@ -1,128 +1,138 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { deleteSocialPost, publishPostNow, updatePostCaption } from '@/app/(private)/workspace/publisher/actions'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
-import { Check, ChevronDown, Clock3, Image as ImageIcon, LoaderCircle, Pencil, Send, Trash2 } from 'lucide-react'
+import { CheckCircle2, Clock3, ImageIcon, LoaderCircle, Pencil, RotateCcw, Send, Trash2, XCircle } from 'lucide-react'
 
 export type PublisherPost = {
   id: string
   platform: 'instagram' | 'facebook'
+  visual_prompt: string
   caption: string
-  visual_prompt: string | null
   image_url: string | null
-  scheduled_for: string | null
+  model_id?: string | null
+  aspect_ratio?: string | null
+  scheduled_for: string
   status: 'pending' | 'processing' | 'published' | 'failed'
-  created_at: string
+  error_message: string | null
+  published_at: string | null
 }
 
-const statusStyle: Record<PublisherPost['status'], string> = {
-  pending: 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  processing: 'border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-  published: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  failed: 'border-destructive/25 bg-destructive/10 text-destructive',
-}
-
-function statusLabel(post: PublisherPost) {
-  if (post.status === 'pending' && post.scheduled_for) {
-    return `Na fila · ${new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(post.scheduled_for))}`
-  }
-  if (post.status === 'processing') return 'Gerando arte e publicando…'
-  if (post.status === 'published') return 'Publicado no feed'
-  return 'Falha na publicação'
+const statusMap = {
+  pending: { label: 'Aguardando horário', icon: Clock3, style: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300' },
+  processing: { label: 'Gerando arte e publicando…', icon: LoaderCircle, style: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300' },
+  published: { label: 'Publicado no feed', icon: CheckCircle2, style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
+  failed: { label: 'Falhou', icon: XCircle, style: 'border-destructive/30 bg-destructive/10 text-destructive' },
 }
 
 export function PostCard({ post, history = false }: { post: PublisherPost; history?: boolean }) {
-  const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [imageLoaded, setImageLoaded] = useState(false)
   const [caption, setCaption] = useState(post.caption)
-  const [pending, startTransition] = useTransition()
-  const canAct = ['pending', 'failed'].includes(post.status)
-  const hasImage = Boolean(post.image_url)
+  const [busy, setBusy] = useState(false)
+  const current = statusMap[post.status] ?? statusMap.pending
+  const Icon = current.icon
 
-  function publish() {
-    startTransition(async () => {
-      const result = await publishPostNow(post.id)
-      if (result.error) toast.error('Erro ao priorizar post', { description: result.error })
-      else toast.success('Post priorizado', { description: 'Será publicado na próxima execução do Make.' })
-    })
+  async function saveCaption() {
+    setBusy(true)
+    const res = await updatePostCaption(post.id, caption)
+    setBusy(false)
+    if (res.error) return toast.error(res.error)
+    setEditing(false)
+    toast.success('Legenda atualizada.')
   }
 
-  function saveCaption() {
-    startTransition(async () => {
-      const result = await updatePostCaption(post.id, caption)
-      if (result.error) toast.error('Legenda não atualizada', { description: result.error })
-      else { toast.success('Legenda atualizada'); setEditing(false) }
-    })
+  async function handlePublishNow() {
+    setBusy(true)
+    const res = await publishPostNow(post.id)
+    setBusy(false)
+    if (res.error) return toast.error(res.error)
+    toast.success('Post recolocado na fila imediata.')
   }
 
-  function remove() {
-    if (!window.confirm('Excluir este post da fila?')) return
-    startTransition(async () => {
-      const result = await deleteSocialPost(post.id)
-      if (result.error) toast.error('Post não excluído', { description: result.error })
-      else toast.success('Post removido da fila')
-    })
+  async function handleDelete() {
+    setBusy(true)
+    const res = await deleteSocialPost(post.id)
+    setBusy(false)
+    if (res.error) return toast.error(res.error)
+    toast.success('Publicação removida da esteira.')
   }
 
   return (
-    <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-colors hover:border-primary/25">
-      <div className="relative aspect-[16/9] overflow-hidden bg-muted">
-        {hasImage ? (
-          <>
-            <img src={post.image_url!} alt={post.visual_prompt || 'Imagem do post'} loading="lazy" onLoad={() => setImageLoaded(true)} onError={() => setImageLoaded(true)} className={`size-full object-cover transition-opacity ${imageLoaded ? 'opacity-100' : 'opacity-0'}`} />
-            {!imageLoaded && <Skeleton className="absolute inset-0 rounded-none" />}
-          </>
-        ) : (
-          <div className="flex size-full flex-col items-center justify-center gap-1.5 text-muted-foreground">
-            <ImageIcon className="size-7 opacity-60" />
-            <span className="text-xs">Arte será gerada por IA no Make</span>
-          </div>
-        )}
-        <Badge variant="outline" className={`absolute left-3 top-3 backdrop-blur-md ${statusStyle[post.status]}`}>
-          {post.status === 'processing' ? <LoaderCircle className="animate-spin" /> : post.status === 'published' ? <Check /> : <Clock3 />}
-          {statusLabel(post)}
-        </Badge>
-        <Badge variant="secondary" className="absolute right-3 top-3 capitalize backdrop-blur-md">{post.platform === 'instagram' ? 'Instagram' : 'Facebook'}</Badge>
-      </div>
-      <div className="space-y-4 p-4">
-        {post.visual_prompt && <p className="line-clamp-2 text-xs font-medium text-primary">Prompt IA · {post.visual_prompt}</p>}
-        {editing ? (
-          <div className="space-y-2">
-            <Textarea value={caption} onChange={(event) => setCaption(event.target.value)} rows={4} maxLength={2200} />
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="ghost" onClick={() => { setCaption(post.caption); setEditing(false) }}>Cancelar</Button>
-              <Button size="sm" onClick={saveCaption} disabled={pending}>{pending ? 'Salvando…' : 'Salvar legenda'}</Button>
+    <Card className="flex flex-col justify-between overflow-hidden rounded-2xl border border-border">
+      <div>
+        <div className="relative flex aspect-[4/3] w-full items-center justify-center bg-muted/40">
+          {post.image_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={post.image_url} alt={post.visual_prompt} className="size-full object-cover" />
+          ) : (
+            <div className="flex flex-col items-center gap-2 px-4 text-center text-xs text-muted-foreground">
+              <ImageIcon className="size-6 opacity-60" />
+              <span>Arte será gerada por IA</span>
             </div>
+          )}
+
+          <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+            <Badge variant="outline" className={`backdrop-blur-md ${current.style}`}>
+              <Icon className={`mr-1 size-3.5 ${post.status === 'processing' ? 'animate-spin' : ''}`} />
+              {current.label}
+            </Badge>
+            <Badge variant="secondary" className="capitalize">
+              {post.platform}
+            </Badge>
           </div>
-        ) : (
-          <div>
-            <p className={`whitespace-pre-wrap text-sm leading-6 text-foreground/85 ${expanded ? '' : 'line-clamp-3'}`}>{post.caption}</p>
-            {post.caption.length > 150 && (
-              <button onClick={() => setExpanded(!expanded)} className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
-                {expanded ? 'Recolher' : 'Expandir'}
-                <ChevronDown className={`size-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />
-              </button>
+        </div>
+
+        <div className="space-y-3 p-4">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="truncate">Prompt IA · {post.visual_prompt}</span>
+            {post.model_id && (
+              <Badge variant="outline" className="shrink-0 text-[10px]">
+                {post.model_id}
+              </Badge>
             )}
           </div>
-        )}
-        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-          {canAct && !history && (
-            <>
-              <Button size="sm" onClick={publish} disabled={pending}><Send />{pending ? 'Atualizando…' : 'Priorizar agora'}</Button>
-              <Button variant="outline" size="sm" onClick={() => setEditing(!editing)} disabled={pending}><Pencil />Editar legenda</Button>
-              <Button variant="ghost" size="icon-sm" aria-label="Excluir da fila" title="Excluir da fila" onClick={remove} disabled={pending} className="ml-auto text-muted-foreground hover:text-destructive"><Trash2 /></Button>
-            </>
+
+          {editing ? (
+            <div className="space-y-2">
+              <Textarea rows={4} value={caption} onChange={(e) => setCaption(e.target.value)} />
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setCaption(post.caption) }}>Cancelar</Button>
+                <Button size="sm" onClick={saveCaption} disabled={busy}>Salvar</Button>
+              </div>
+            </div>
+          ) : (
+            <p className="line-clamp-4 text-sm leading-relaxed text-foreground/90">{post.caption}</p>
           )}
-          {history && <span className="ml-auto text-xs text-muted-foreground">Publicado via Make</span>}
+
+          {post.error_message && (
+            <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{post.error_message}</p>
+          )}
         </div>
       </div>
+
+      {!history && (
+        <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-3">
+          <span className="text-xs text-muted-foreground">
+            {new Date(post.scheduled_for).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button size="icon-sm" variant="ghost" onClick={() => setEditing((v) => !v)} disabled={busy} title="Editar legenda">
+              <Pencil className="size-3.5" />
+            </Button>
+            <Button size="sm" variant="outline" onClick={handlePublishNow} disabled={busy} title="Recolocar na fila agora">
+              {post.status === 'processing' ? <><RotateCcw className="size-3.5" />Destravar</> : <><Send className="size-3.5" />Publicar agora</>}
+            </Button>
+            <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-destructive" onClick={handleDelete} disabled={busy} title="Excluir post">
+              <Trash2 className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
     </Card>
   )
 }
