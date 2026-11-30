@@ -1,28 +1,46 @@
 import 'server-only'
 
-import type { createClient } from '@/lib/supabase/server'
+import { createClient as createAdminSupabase } from '@supabase/supabase-js'
+import { resolveAspectHint, resolveImageModel } from '@/lib/ai/models'
 
-type SupabaseClient = Awaited<ReturnType<typeof createClient>>
-
-const bucket = 'instagram-temp'
 const apiVersion = process.env.META_GRAPH_API_VERSION || 'v25.0'
 const graphBase = `https://graph.facebook.com/${apiVersion}`
+const assetsBucket = 'social-assets'
 
-type SocialPost = {
+type QueuePost = {
   id: string
   user_id: string
   platform: 'instagram' | 'facebook'
+  visual_prompt: string
   caption: string
-  temp_storage_path: string | null
-  public_image_url: string | null
+  image_url: string | null
+  model_id: string | null
+  aspect_ratio: string | null
+  scheduled_for: string
   status: string
 }
 
-type MetaResponse = { id?: string; post_id?: string; permalink?: string; permalink_url?: string; status_code?: string; error?: { message?: string } }
+type SocialIntegration = {
+  facebook_page_id: string | null
+  instagram_account_id: string
+  access_token: string
+  token_expires_at: string | null
+}
 
-function required(value: string | undefined, label: string) {
-  if (!value) throw new Error(`Configuração ausente: ${label}`)
-  return value
+type MetaResponse = {
+  id?: string
+  post_id?: string
+  permalink?: string
+  permalink_url?: string
+  status_code?: string
+  error?: { message?: string }
+}
+
+function getAdminClient() {
+  return createAdminSupabase(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
 }
 
 async function graphRequest(path: string, token: string, init?: RequestInit): Promise<MetaResponse> {
@@ -32,99 +50,224 @@ async function graphRequest(path: string, token: string, init?: RequestInit): Pr
     cache: 'no-store',
   })
   const payload = (await response.json()) as MetaResponse
-  if (!response.ok || payload.error) throw new Error(payload.error?.message || `Meta Graph API retornou HTTP ${response.status}`)
+  if (!response.ok || payload.error) {
+    throw new Error(payload.error?.message || `Meta Graph API retornou HTTP ${response.status}`)
+  }
   return payload
 }
 
-async function publishInstagram(post: SocialPost) {
-  const igUserId = required(process.env.META_INSTAGRAM_ACCOUNT_ID, 'META_INSTAGRAM_ACCOUNT_ID')
-  const token = required(process.env.META_INSTAGRAM_ACCESS_TOKEN, 'META_INSTAGRAM_ACCESS_TOKEN')
-  const imageUrl = required(post.public_image_url ?? undefined, 'URL pública da imagem')
+async function generateAndStoreImage(post: QueuePost): Promise<string> {
+  const openRouterKey = process.env.OPENROUTER_API_KEY
+  if (!openRouterKey) {
+    throw new Error('OPENROUTER_API_KEY não configurada para geração automática de arte.')
+  }
+
+  const model = resolveImageModel(post.model_id)
+  const aspectHint = resolveAspectHint(post.aspect_ratio)
+  const prompt = `${post.visual_prompt}. ${aspectHint}. High quality, clean composition, no garbled text.`
+
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${openRouterKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+      'X-Title': 'MultiAgentes Studio',
+    },
+    body: JSON.stringify({
+      model: model.openRouterId,
+      messages: [{ role: 'user', content: prompt }],
+      modalities: ['image', 'text'],
+    }),
+    cache: 'no-store',
+  })
+
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data?.error?.message || `Falha ao gerar imagem (${res.status})`)
+  }
+
+  const message = data?.choices?.[0]?.message
+  const imageDataUrl: string | undefined =
+    message?.images?.[0]?.image_url?.url ||
+    (Array.isArray(message?.content)
+      ? message.content.find((c: { type?: string }) => c.type === 'image_url')?.image_url?.url
+      : undefined)
+
+  if (!imageDataUrl) {
+    throw new Error('O modelo de IA não retornou nenhuma imagem válida.')
+  }
+
+  if (imageDataUrl.startsWith('http')) {
+    return imageDataUrl
+  }
+
+  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/)
+  if (!match) {
+    throw new Error('Formato base64 inválido retornado pelo gerador de imagem.')
+  }
+
+  const mimeType = match[1]
+  const buffer = Buffer.from(match[2], 'base64')
+  const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg'
+  const filePath = `${post.user_id}/${post.id}-${Date.now()}.${ext}`
+
+  const admin = getAdminClient()
+  const { error: uploadError } = await admin.storage
+    .from(assetsBucket)
+    .upload(filePath, buffer, { contentType: mimeType, upsert: true })
+
+  if (uploadError) {
+    throw new Error(`Falha ao salvar arte no Storage: ${uploadError.message}`)
+  }
+
+  const { data: publicUrlData } = admin.storage.from(assetsBucket).getPublicUrl(filePath)
+  return publicUrlData.publicUrl
+}
+
+async function publishInstagram(post: QueuePost, imageUrl: string, integration: SocialIntegration) {
+  const igUserId = integration.instagram_account_id
+  const token = integration.access_token
+
   const form = new URLSearchParams({ image_url: imageUrl, caption: post.caption })
   const container = await graphRequest(`${igUserId}/media`, token, { method: 'POST', body: form })
-  const containerId = required(container.id, 'ID do container Instagram')
+  if (!container.id) throw new Error('A Meta não retornou o ID do container Instagram.')
 
   let ready = false
   for (let attempt = 0; attempt < 12; attempt++) {
-    const state = await graphRequest(`${containerId}?fields=status_code`, token)
-    if (state.status_code === 'FINISHED') { ready = true; break }
-    if (state.status_code === 'ERROR' || state.status_code === 'EXPIRED') throw new Error(`Container Instagram em estado ${state.status_code}`)
-    await new Promise((resolve) => setTimeout(resolve, 5000))
+    const state = await graphRequest(`${container.id}?fields=status_code`, token)
+    if (state.status_code === 'FINISHED') {
+      ready = true
+      break
+    }
+    if (state.status_code === 'ERROR' || state.status_code === 'EXPIRED') {
+      throw new Error(`Container Instagram falhou com status ${state.status_code}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 4000))
   }
-  if (!ready) throw new Error('A Meta não concluiu o processamento da imagem dentro do tempo limite.')
+
+  if (!ready) {
+    throw new Error('Tempo limite aguardando o processamento da imagem pelo Instagram.')
+  }
 
   const published = await graphRequest(`${igUserId}/media_publish`, token, {
-    method: 'POST', body: new URLSearchParams({ creation_id: containerId }),
+    method: 'POST',
+    body: new URLSearchParams({ creation_id: container.id }),
   })
-  const mediaId = required(published.id, 'ID da publicação Instagram')
-  const media = await graphRequest(`${mediaId}?fields=id,permalink`, token)
-  return { mediaId, permalink: required(media.permalink, 'permalink Instagram') }
+
+  return { externalId: published.id ?? container.id }
 }
 
-async function publishFacebook(post: SocialPost) {
-  const pageId = required(process.env.META_FACEBOOK_PAGE_ID, 'META_FACEBOOK_PAGE_ID')
-  const token = required(process.env.META_FACEBOOK_PAGE_ACCESS_TOKEN, 'META_FACEBOOK_PAGE_ACCESS_TOKEN')
-  const imageUrl = required(post.public_image_url ?? undefined, 'URL pública da imagem')
+async function publishFacebook(post: QueuePost, imageUrl: string, integration: SocialIntegration) {
+  if (!integration.facebook_page_id) {
+    throw new Error('Nenhuma Página do Facebook vinculada nesta integração.')
+  }
+
   const form = new URLSearchParams({ url: imageUrl, caption: post.caption })
-  const result = await graphRequest(`${pageId}/photos`, token, { method: 'POST', body: form })
-  const mediaId = required(result.post_id ?? result.id, 'ID da publicação Facebook')
-  const media = await graphRequest(`${mediaId}?fields=permalink_url`, token)
-  return { mediaId, permalink: required(media.permalink_url, 'permalink Facebook') }
+  const result = await graphRequest(`${integration.facebook_page_id}/photos`, integration.access_token, {
+    method: 'POST',
+    body: form,
+  })
+
+  return { externalId: result.post_id ?? result.id ?? '' }
 }
 
-async function clearTemporaryImage(supabase: SupabaseClient, path: string | null) {
-  if (!path) return
-  const { error } = await supabase.storage.from(bucket).remove([path])
-  if (error) throw new Error(`Publicado, mas a imagem temporária não foi removida: ${error.message}`)
-}
+export async function processQueueItem(postId: string) {
+  const admin = getAdminClient()
 
-export async function publishSocialPost(supabase: SupabaseClient, postId: string, userId: string) {
-  const { data: post, error: loadError } = await supabase
-    .from('social_posts').select('*').eq('id', postId).eq('user_id', userId).single()
-  if (loadError || !post) throw new Error('Post não encontrado ou sem permissão.')
-  if (!['draft', 'scheduled', 'failed'].includes(post.status)) throw new Error('Este post já está sendo processado ou foi publicado.')
-  if (!post.public_image_url) throw new Error('Adicione uma imagem antes de publicar.')
+  // Reserva o item atomicamente para evitar publicação duplicada
+  const { data: post, error: claimError } = await admin
+    .from('social_posts_queue')
+    .update({ status: 'processing', error_message: null })
+    .eq('id', postId)
+    .in('status', ['pending', 'failed'])
+    .select('*')
+    .maybeSingle()
 
-  const { data: claimed, error: claimError } = await supabase
-    .from('social_posts').update({ status: 'publishing' }).eq('id', postId).eq('user_id', userId).in('status', ['draft', 'scheduled', 'failed']).select('*').maybeSingle()
-  if (claimError || !claimed) throw new Error('Não foi possível reservar este post para publicação.')
+  if (claimError || !post) {
+    return { id: postId, skipped: true }
+  }
+
+  const queuePost = post as QueuePost
 
   try {
-    const result = claimed.platform === 'facebook' ? await publishFacebook(claimed as SocialPost) : await publishInstagram(claimed as SocialPost)
-    const update: Record<string, string | null> = {
-      status: 'published', permalink: result.permalink, public_image_url: result.permalink,
-      scheduled_at: null,
+    // 1. Busca credenciais OAuth do usuário na tabela social_integrations
+    const { data: integration, error: intError } = await admin
+      .from('social_integrations')
+      .select('facebook_page_id, instagram_account_id, access_token, token_expires_at')
+      .eq('user_id', queuePost.user_id)
+      .eq('provider', 'meta')
+      .maybeSingle()
+
+    if (intError || !integration?.access_token) {
+      throw new Error('Conta Instagram/Meta não conectada. Acesse Workspace > Integrações para conectar.')
     }
-    if (claimed.platform === 'facebook') update.facebook_post_id = result.mediaId
-    else update.instagram_post_id = result.mediaId
-    const { error } = await supabase.from('social_posts').update(update).eq('id', postId).eq('user_id', userId)
-    if (error) throw new Error(`Post publicado, mas não foi possível salvar o histórico: ${error.message}`)
-    // Keep the object path until the DB confirms publication, then clean it immediately.
-    // The cron cleanup retries removal if Storage is temporarily unavailable.
-    try {
-      await clearTemporaryImage(supabase, claimed.temp_storage_path)
-      if (claimed.temp_storage_path) {
-        await supabase.from('social_posts').update({ temp_storage_path: null }).eq('id', postId).eq('user_id', userId)
-      }
-    } catch (cleanupError) {
-      console.warn('[social-publisher] Imagem publicada permanece pendente de limpeza:', cleanupError)
+
+    const socialIntegration = integration as SocialIntegration
+    if (socialIntegration.token_expires_at && new Date(socialIntegration.token_expires_at) <= new Date()) {
+      throw new Error('Token da Meta expirado. Reconecte sua conta em Workspace > Integrações.')
     }
-    return { permalink: result.permalink }
-  } catch (error) {
-    await supabase.from('social_posts').update({ status: 'failed' }).eq('id', postId).eq('user_id', userId).eq('status', 'publishing')
-    throw error
+
+    // 2. Gera imagem se ainda não existir
+    let imageUrl = queuePost.image_url
+    if (!imageUrl) {
+      imageUrl = await generateAndStoreImage(queuePost)
+      await admin.from('social_posts_queue').update({ image_url: imageUrl }).eq('id', queuePost.id)
+    }
+
+    // 3. Publica no canal selecionado
+    if (queuePost.platform === 'facebook') {
+      await publishFacebook(queuePost, imageUrl, socialIntegration)
+    } else {
+      await publishInstagram(queuePost, imageUrl, socialIntegration)
+    }
+
+    // 4. Conclui na esteira
+    await admin
+      .from('social_posts_queue')
+      .update({
+        status: 'published',
+        image_url: imageUrl,
+        published_at: new Date().toISOString(),
+        error_message: null,
+      })
+      .eq('id', queuePost.id)
+
+    return { id: queuePost.id, status: 'published' }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido ao publicar post.'
+    await admin
+      .from('social_posts_queue')
+      .update({
+        status: 'failed',
+        error_message: message,
+      })
+      .eq('id', queuePost.id)
+
+    return { id: queuePost.id, status: 'failed', error: message }
   }
 }
 
-export async function cleanupPublishedImages(supabase: SupabaseClient, limit = 50) {
-  const { data, error } = await supabase.from('social_posts').select('id,user_id,temp_storage_path').eq('status', 'published').not('temp_storage_path', 'is', null).limit(limit)
-  if (error) throw new Error(error.message)
-  let removed = 0
-  for (const row of data ?? []) {
-    const { error: removeError } = await supabase.storage.from(bucket).remove([row.temp_storage_path])
-    if (removeError) continue
-    await supabase.from('social_posts').update({ temp_storage_path: null }).eq('id', row.id).eq('user_id', row.user_id)
-    removed++
+export async function processDueSocialQueue(limit = 5) {
+  const admin = getAdminClient()
+  const nowIso = new Date().toISOString()
+
+  const { data: duePosts, error } = await admin
+    .from('social_posts_queue')
+    .select('id')
+    .eq('status', 'pending')
+    .lte('scheduled_for', nowIso)
+    .order('scheduled_for', { ascending: true })
+    .limit(limit)
+
+  if (error) {
+    throw new Error(`Erro ao consultar fila: ${error.message}`)
   }
-  return removed
+
+  const results = []
+  for (const row of duePosts ?? []) {
+    results.push(await processQueueItem(row.id))
+  }
+
+  return results
 }
