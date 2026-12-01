@@ -60,24 +60,52 @@ export async function GET(request: Request) {
     const expiresInSeconds = Number(longData.expires_in || 5184000)
     const expiresAt = new Date(Date.now() + expiresInSeconds * 1000).toISOString()
 
+    // Consulta ambos os campos de vínculo (instagram_business_account e connected_instagram_account)
     const pagesRes = await fetch(
-      `https://graph.facebook.com/${version}/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}`,
+      `https://graph.facebook.com/${version}/me/accounts?fields=id,name,access_token,instagram_business_account{id,username},connected_instagram_account{id,username}`,
       {
         headers: { Authorization: `Bearer ${userToken}` },
         cache: 'no-store',
       }
     )
     const pagesData = await pagesRes.json()
+    if (!pagesRes.ok || pagesData.error) {
+      throw new Error(pagesData?.error?.message || 'Falha ao listar páginas')
+    }
+
     const pages: Array<{
       id: string
       name: string
       access_token: string
       instagram_business_account?: { id: string; username?: string }
+      connected_instagram_account?: { id: string; username?: string }
     }> = pagesData?.data ?? []
 
-    const pageWithIg = pages.find((p) => p.instagram_business_account?.id)
-    if (!pageWithIg || !pageWithIg.instagram_business_account) {
-      return NextResponse.redirect(`${redirectBase}?error=no_instagram_business`)
+    const pageWithIg = pages.find(
+      (p) => p.instagram_business_account?.id || p.connected_instagram_account?.id
+    )
+    const igAccount =
+      pageWithIg?.instagram_business_account || pageWithIg?.connected_instagram_account
+
+    if (!pageWithIg || !igAccount?.id) {
+      const pageNames = pages.map((p) => p.name).join(',') || 'nenhuma_pagina_retornada'
+      return NextResponse.redirect(
+        `${redirectBase}?error=${encodeURIComponent(`no_instagram_business:${pageNames}`)}`
+      )
+    }
+
+    // Garante leitura do @username caso venha omitido na primeira chamada
+    let igUsername = igAccount.username ?? null
+    if (!igUsername) {
+      const igInfoRes = await fetch(
+        `https://graph.facebook.com/${version}/${igAccount.id}?fields=username`,
+        {
+          headers: { Authorization: `Bearer ${pageWithIg.access_token}` },
+          cache: 'no-store',
+        }
+      )
+      const igInfo = await igInfoRes.json()
+      igUsername = igInfo?.username ?? null
     }
 
     const admin = createAdminSupabase(
@@ -85,20 +113,24 @@ export async function GET(request: Request) {
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     )
 
-    await admin.from('social_integrations').upsert(
+    const { error: upsertError } = await admin.from('social_integrations').upsert(
       {
         user_id: user.id,
         provider: 'meta',
         facebook_page_id: pageWithIg.id,
         facebook_page_name: pageWithIg.name,
-        instagram_account_id: pageWithIg.instagram_business_account.id,
-        instagram_username: pageWithIg.instagram_business_account.username ?? null,
+        instagram_account_id: igAccount.id,
+        instagram_username: igUsername,
         access_token: pageWithIg.access_token,
         token_expires_at: expiresAt,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'user_id,provider' }
     )
+
+    if (upsertError) {
+      throw new Error(`Supabase upsert: ${upsertError.message}`)
+    }
 
     const res = NextResponse.redirect(`${redirectBase}?connected=1`)
     res.cookies.delete('meta_oauth_state')
