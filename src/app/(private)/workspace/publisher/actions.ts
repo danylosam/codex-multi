@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { generateSherpaReply } from '@/lib/ai/sherpa-service'
 import { generateQueueForRule, type AutopilotRule } from '@/lib/social/autopilot'
+import { processQueueItem } from '@/lib/social/publisher'
 
 const bucket = 'social-assets'
 const maxImageSize = 10 * 1024 * 1024
@@ -46,6 +47,7 @@ export async function createSocialPost(formData: FormData) {
   }
 
   let scheduledFor = new Date().toISOString()
+  const publishImmediately = !scheduledInput
   if (scheduledInput) {
     const date = new Date(scheduledInput)
     if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) {
@@ -87,19 +89,36 @@ export async function createSocialPost(formData: FormData) {
     return { error: `Falha ao salvar o post na fila: ${insertError.message}` }
   }
 
+  if (publishImmediately) {
+    const result = await processQueueItem(postId)
+    revalidatePath('/workspace/publisher')
+    if (result.status === 'failed') {
+      return { error: `Post criado, mas falhou ao publicar: ${result.error}` }
+    }
+  }
+
   revalidatePath('/workspace/publisher')
   return { success: true }
 }
 
 export async function publishPostNow(postId: string) {
   const { supabase, user } = await getUser()
+
   const { error } = await supabase
     .from('social_posts_queue')
-    .update({ status: 'pending', scheduled_for: new Date().toISOString() })
+    .update({ status: 'pending', scheduled_for: new Date().toISOString(), error_message: null, user_id: user.id })
     .eq('id', postId)
     .or(`user_id.eq.${user.id},user_id.is.null`)
+
   if (error) return { error: error.message }
+
+  const result = await processQueueItem(postId)
   revalidatePath('/workspace/publisher')
+
+  if (result.status === 'failed') {
+    return { error: result.error || 'Não foi possível publicar o post.' }
+  }
+
   return { success: true }
 }
 

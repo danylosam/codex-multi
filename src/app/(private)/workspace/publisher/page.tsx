@@ -1,8 +1,9 @@
+import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { PostCard, type PublisherPost } from '@/components/publisher/PostCard'
 import { PublisherHeader } from '@/components/publisher/PublisherHeader'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { deleteAutopilotRule, toggleAutopilotRule } from './actions'
 import type { AutopilotRule } from '@/lib/social/autopilot'
@@ -12,28 +13,53 @@ export const dynamic = 'force-dynamic'
 
 export default async function PublisherPage() {
   const supabase = await createClient()
-  const [{ data: postsData }, { data: rulesData }] = await Promise.all([
+  const { data: { user } } = await supabase.auth.getUser()
+
+  const [{ data: postsData }, { data: rulesData }, { data: integration }] = await Promise.all([
     supabase.from('social_posts_queue').select('*').order('scheduled_for', { ascending: true }),
     supabase.from('social_autopilot_rules').select('*').order('created_at', { ascending: false }),
+    user
+      ? supabase
+          .from('social_integrations')
+          .select('instagram_account_id, instagram_username, facebook_page_id')
+          .eq('user_id', user.id)
+          .eq('provider', 'meta')
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
   ])
 
   const posts = (postsData ?? []) as PublisherPost[]
   const rules = (rulesData ?? []) as AutopilotRule[]
   const queue = posts.filter((post) => post.status !== 'published')
   const history = posts.filter((post) => post.status === 'published').reverse()
-  const automationReady = Boolean(process.env.AUTOMATION_SECRET_KEY)
-  const instagramConnected = automationReady || Boolean(process.env.META_INSTAGRAM_ACCESS_TOKEN && process.env.META_INSTAGRAM_ACCOUNT_ID)
-  const facebookConnected = Boolean(process.env.META_FACEBOOK_PAGE_ACCESS_TOKEN && process.env.META_FACEBOOK_PAGE_ID)
+
+  const instagramConnected = Boolean(integration?.instagram_account_id)
+  const facebookConnected = Boolean(integration?.facebook_page_id)
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 px-5 py-8 lg:px-9">
-      <PublisherHeader instagramConnected={instagramConnected} facebookConnected={facebookConnected} username={process.env.META_INSTAGRAM_USERNAME || 'workspace.ia'} />
+      <PublisherHeader
+        instagramConnected={instagramConnected}
+        facebookConnected={facebookConnected}
+        username={integration?.instagram_username ?? undefined}
+      />
 
       {!instagramConnected && !facebookConnected && (
-        <Card id="publisher-setup" className="flex flex-col gap-3 rounded-2xl border-amber-500/20 bg-amber-500/[0.04] p-5 sm:flex-row sm:items-center">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-300"><AlertCircle className="size-4" /></span>
-          <div><p className="font-medium">Integração pendente no servidor</p><p className="mt-1 text-sm text-muted-foreground">Configure a AUTOMATION_SECRET_KEY no ambiente de produção para ativar a esteira do Make.</p></div>
-          <Badge variant="outline" className="w-fit shrink-0">Automação Make + Instagram</Badge>
+        <Card id="publisher-setup" className="flex flex-col justify-between gap-4 rounded-2xl border-amber-500/20 bg-amber-500/[0.04] p-5 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-300">
+              <AlertCircle className="size-4" />
+            </span>
+            <div>
+              <p className="font-medium">Conta Instagram / Facebook não conectada</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Conecte sua conta comercial na tela de Integrações para publicar posts automaticamente via API oficial da Meta.
+              </p>
+            </div>
+          </div>
+          <Link href="/workspace/integracoes" className={buttonVariants({ size: 'sm', className: 'shrink-0' })}>
+            Conectar agora
+          </Link>
         </Card>
       )}
 
@@ -80,13 +106,46 @@ export default async function PublisherPage() {
       )}
 
       <section className="space-y-4">
-        <div className="flex items-end justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Esteira ativa</p><h2 className="mt-1 text-xl font-semibold">Fila de postagens</h2></div><span className="text-sm text-muted-foreground">{queue.length} {queue.length === 1 ? 'post' : 'posts'}</span></div>
-        {queue.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{queue.map((post) => <PostCard key={post.id} post={post} />)}</div> : <Card className="flex flex-col items-center justify-center rounded-2xl border-dashed bg-transparent px-6 py-14 text-center"><span className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary"><CalendarClock className="size-5" /></span><h3 className="font-medium">Sua esteira está livre</h3><p className="mt-1 max-w-sm text-sm text-muted-foreground">Crie um post avulso ou ative o Piloto Automático acima.</p></Card>}
+        <div className="flex items-end justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Esteira ativa</p>
+            <h2 className="mt-1 text-xl font-semibold">Fila de postagens</h2>
+          </div>
+          <span className="text-sm text-muted-foreground">{queue.length} {queue.length === 1 ? 'post' : 'posts'}</span>
+        </div>
+        {queue.length ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {queue.map((post) => <PostCard key={post.id} post={post} />)}
+          </div>
+        ) : (
+          <Card className="flex flex-col items-center justify-center rounded-2xl border-dashed bg-transparent px-6 py-14 text-center">
+            <span className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <CalendarClock className="size-5" />
+            </span>
+            <h3 className="font-medium">Sua esteira está livre</h3>
+            <p className="mt-1 max-w-sm text-sm text-muted-foreground">Crie um post avulso ou ative o Piloto Automático acima.</p>
+          </Card>
+        )}
       </section>
 
       <section className="space-y-4">
-        <div className="flex items-end justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Arquivo de publicações</p><h2 className="mt-1 text-xl font-semibold">Histórico de posts</h2></div><span className="text-sm text-muted-foreground">{history.length} publicados</span></div>
-        {history.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{history.map((post) => <PostCard key={post.id} post={post} history />)}</div> : <div className="flex items-center gap-3 rounded-2xl border border-border px-4 py-5 text-sm text-muted-foreground"><Clock3 className="size-4 shrink-0" />Os posts concluídos pelo Make aparecerão aqui com a imagem gerada.</div>}
+        <div className="flex items-end justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Arquivo de publicações</p>
+            <h2 className="mt-1 text-xl font-semibold">Histórico de posts</h2>
+          </div>
+          <span className="text-sm text-muted-foreground">{history.length} publicados</span>
+        </div>
+        {history.length ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {history.map((post) => <PostCard key={post.id} post={post} history />)}
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 rounded-2xl border border-border px-4 py-5 text-sm text-muted-foreground">
+            <Clock3 className="size-4 shrink-0" />
+            Os posts publicados diretamente na Meta aparecerão aqui com a imagem gerada.
+          </div>
+        )}
       </section>
     </div>
   )

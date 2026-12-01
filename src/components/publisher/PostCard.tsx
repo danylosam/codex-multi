@@ -34,6 +34,7 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
   const [editing, setEditing] = useState(false)
   const [caption, setCaption] = useState(post.caption)
   const [busy, setBusy] = useState(false)
+  const [publishing, setPublishing] = useState(false)
   const current = statusMap[post.status] ?? statusMap.pending
   const Icon = current.icon
 
@@ -47,11 +48,14 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
   }
 
   async function handlePublishNow() {
+    setPublishing(true)
     setBusy(true)
+    toast.info('Gerando arte e publicando na Meta… aguarde alguns segundos.')
     const res = await publishPostNow(post.id)
+    setPublishing(false)
     setBusy(false)
     if (res.error) return toast.error(res.error)
-    toast.success('Post recolocado na fila imediata.')
+    toast.success('Post publicado com sucesso!')
   }
 
   async function handleDelete() {
@@ -78,8 +82,8 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
 
           <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
             <Badge variant="outline" className={`backdrop-blur-md ${current.style}`}>
-              <Icon className={`mr-1 size-3.5 ${post.status === 'processing' ? 'animate-spin' : ''}`} />
-              {current.label}
+              <Icon className={`mr-1 size-3.5 ${post.status === 'processing' || publishing ? 'animate-spin' : ''}`} />
+              {publishing ? 'Publicando agora…' : current.label}
             </Badge>
             <Badge variant="secondary" className="capitalize">
               {post.platform}
@@ -124,8 +128,14 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
             <Button size="icon-sm" variant="ghost" onClick={() => setEditing((v) => !v)} disabled={busy} title="Editar legenda">
               <Pencil className="size-3.5" />
             </Button>
-            <Button size="sm" variant="outline" onClick={handlePublishNow} disabled={busy} title="Recolocar na fila agora">
-              {post.status === 'processing' ? <><RotateCcw className="size-3.5" />Destravar</> : <><Send className="size-3.5" />Publicar agora</>}
+            <Button size="sm" variant="outline" onClick={handlePublishNow} disabled={busy} title="Gerar arte e publicar agora">
+              {publishing ? (
+                <><LoaderCircle className="size-3.5 animate-spin" />Publicando…</>
+              ) : post.status === 'processing' ? (
+                <><RotateCcw className="size-3.5" />Destravar e publicar</>
+              ) : (
+                <><Send className="size-3.5" />Publicar agora</>
+              )}
             </Button>
             <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-destructive" onClick={handleDelete} disabled={busy} title="Excluir post">
               <Trash2 className="size-3.5" />
