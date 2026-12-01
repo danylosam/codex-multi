@@ -25,9 +25,10 @@ export async function GET(request: Request) {
   authUrl.searchParams.set('client_id', appId)
   authUrl.searchParams.set('redirect_uri', redirectUri)
   authUrl.searchParams.set('state', state)
+  authUrl.searchParams.set('auth_type', 'rerequest')
   authUrl.searchParams.set(
     'scope',
-    'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement'
+    'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,business_management'
   )
 
   const response = NextResponse.redirect(authUrl.toString())
