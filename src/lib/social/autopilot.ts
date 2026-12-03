@@ -59,7 +59,7 @@ Responda APENAS com um array JSON válido no formato:
   }
 ]`
 
-  const apiKey = process.env.GEMINI_API_KEY
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
   if (apiKey) {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
@@ -85,7 +85,7 @@ Responda APENAS com um array JSON válido no formato:
     }
   }
 
-  const result = await generateSherpaReply('default', [{ role: 'user', content: prompt }])
+  const result = await generateSherpaReply('social-copywriter', [{ role: 'user', content: prompt }])
   if ('error' in result) throw new Error(result.error)
 
   const raw = result.reply.replace(/```json|```/gi, '').trim()
