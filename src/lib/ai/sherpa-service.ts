@@ -11,7 +11,7 @@ export type SherpaReply =
   | { error: string }
 
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3-flash-preview'] as const
-const OPENROUTER_MODEL = 'google/gemma-4-31b-it:free'
+const OPENROUTER_MODEL = 'google/gemini-2.5-flash'
 const GEMINI_TIMEOUT_MS = 8_000
 const OPENROUTER_TIMEOUT_MS = 10_000
 

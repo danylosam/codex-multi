@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { GoogleGenAI, Type } from '@google/genai'
+import { GoogleGenAI } from '@google/genai'
 
 export type AutopilotRule = {
   id: string
@@ -56,7 +56,6 @@ function buildScheduledSlots(rule: AutopilotRule, dateStr: string, minHourExclus
 function extractPostsFromRawText(rawText: string): GeneratedPostItem[] {
   const cleaned = rawText.replace(/```json|```/gi, '').trim()
 
-  // Tenta extrair array [...] ou objeto {"posts": [...]}
   let parsed: unknown
   const arrStart = cleaned.indexOf('[')
   const arrEnd = cleaned.lastIndexOf(']')
@@ -95,83 +94,83 @@ function extractPostsFromRawText(rawText: string): GeneratedPostItem[] {
 async function generateBatchPosts(theme: string, visualStyle: string | null, count: number): Promise<GeneratedPostItem[]> {
   const styleHint = visualStyle?.trim() || 'Minimalist 3D futuristic dark glass aesthetic, clean editorial lighting, 4k'
   const prompt = `Crie exatamente ${count} ideias distintas e complementares de posts para Instagram/Facebook sobre o tema: "${theme}".
-Cada item deve ter:
-- "caption": legenda persuasiva em português com gancho forte, conteúdo prático e 3 hashtags relevantes.
-- "visual_prompt": prompt visual detalhado em inglês descrevendo a imagem no estilo: ${styleHint}.`
+Responda APENAS com um array JSON válido (sem markdown, sem texto antes ou depois) neste formato exato:
+[
+  {
+    "caption": "legenda persuasiva em português com gancho forte, conteúdo prático e 3 hashtags",
+    "visual_prompt": "detailed visual prompt in English in the style: ${styleHint}"
+  }
+]`
 
+  const errors: string[] = []
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
-  if (geminiKey) {
-    try {
-      const ai = new GoogleGenAI({ apiKey: geminiKey })
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          systemInstruction: 'Você é um gerador estruturado de conteúdo. Retorne exclusivamente JSON válido conforme o schema.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                caption: { type: Type.STRING },
-                visual_prompt: { type: Type.STRING },
-              },
-              required: ['caption', 'visual_prompt'],
-            },
-          },
-          temperature: 0.8,
-        },
-      })
 
-      if (response.text) {
-        const items = extractPostsFromRawText(response.text)
-        if (items.length > 0) return items
+  if (geminiKey) {
+    const ai = new GoogleGenAI({ apiKey: geminiKey })
+    for (const modelName of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            temperature: 0.8,
+          },
+        })
+
+        if (response.text) {
+          const items = extractPostsFromRawText(response.text)
+          if (items.length > 0) return items
+        }
+      } catch (err) {
+        errors.push(`${modelName}: ${err instanceof Error ? err.message : String(err)}`)
       }
-    } catch {
-      // Continua para o fallback OpenRouter
     }
   }
 
   const openRouterKey = process.env.OPENROUTER_API_KEY
-  if (!openRouterKey) {
-    throw new Error('Nenhuma chave de IA disponível (GEMINI_API_KEY ou OPENROUTER_API_KEY) para gerar o lote.')
+  if (openRouterKey) {
+    const paidModels = [
+      process.env.OPENROUTER_TEXT_MODEL,
+      'google/gemini-2.5-flash',
+      'openai/gpt-4o-mini',
+    ].filter((m): m is string => Boolean(m))
+
+    for (const orModel of paidModels) {
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${openRouterKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+            'X-Title': 'MultiAgentes Studio',
+          },
+          body: JSON.stringify({
+            model: orModel,
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.7,
+          }),
+          cache: 'no-store',
+        })
+
+        const data = await res.json()
+        if (!res.ok || data?.error) {
+          const detail = data?.error?.metadata?.raw || data?.error?.message || `HTTP ${res.status}`
+          errors.push(`${orModel}: ${detail}`)
+          continue
+        }
+
+        const content = data?.choices?.[0]?.message?.content ?? ''
+        const items = extractPostsFromRawText(content)
+        if (items.length > 0) return items
+      } catch (err) {
+        errors.push(`${orModel}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
   }
 
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${openRouterKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
-      'X-Title': 'MultiAgentes Studio',
-    },
-    body: JSON.stringify({
-      model: 'google/gemma-4-31b-it:free',
-      messages: [
-        {
-          role: 'system',
-          content: 'Responda APENAS com um objeto JSON válido no formato {"posts":[{"caption":"...","visual_prompt":"..."}]}. Não escreva nenhuma explicação fora do JSON.',
-        },
-        { role: 'user', content: prompt },
-      ],
-      temperature: 0.7,
-    }),
-    cache: 'no-store',
-  })
-
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data?.error?.message || `OpenRouter retornou HTTP ${res.status}`)
-  }
-
-  const content = data?.choices?.[0]?.message?.content ?? ''
-  const items = extractPostsFromRawText(content)
-  if (!items.length) {
-    throw new Error('A IA não retornou uma lista JSON válida.')
-  }
-
-  return items
+  throw new Error(errors.join(' | ') || 'Nenhuma chave de IA configurada.')
 }
 
 export async function generateQueueForRule(
