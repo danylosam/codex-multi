@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { generateSherpaReply } from '@/lib/ai/sherpa-service'
+import { GoogleGenAI, Type } from '@google/genai'
 
 export type AutopilotRule = {
   id: string
@@ -15,6 +15,11 @@ export type AutopilotRule = {
   is_active: boolean
   last_generated_date: string | null
   created_at: string
+}
+
+type GeneratedPostItem = {
+  caption: string
+  visual_prompt: string
 }
 
 function getBrazilDateParts(offsetDays = 0) {
@@ -48,55 +53,125 @@ function buildScheduledSlots(rule: AutopilotRule, dateStr: string, minHourExclus
   return slots
 }
 
-async function generateBatchPosts(theme: string, visualStyle: string | null, count: number) {
-  const styleHint = visualStyle?.trim() || 'Minimalist 3D futuristic dark glass aesthetic, clean editorial lighting, 4k'
-  const prompt = `Crie exatamente ${count} ideias distintas e complementares de posts para Instagram sobre o tema: "${theme}".
-Responda APENAS com um array JSON válido no formato:
-[
-  {
-    "caption": "legenda persuasiva em português com gancho forte, conteúdo prático e 3 hashtags",
-    "visual_prompt": "detailed visual prompt in English in the style: ${styleHint}"
+function extractPostsFromRawText(rawText: string): GeneratedPostItem[] {
+  const cleaned = rawText.replace(/```json|```/gi, '').trim()
+
+  // Tenta extrair array [...] ou objeto {"posts": [...]}
+  let parsed: unknown
+  const arrStart = cleaned.indexOf('[')
+  const arrEnd = cleaned.lastIndexOf(']')
+  const objStart = cleaned.indexOf('{')
+  const objEnd = cleaned.lastIndexOf('}')
+
+  if (arrStart !== -1 && arrEnd > arrStart && (objStart === -1 || arrStart < objStart)) {
+    parsed = JSON.parse(cleaned.slice(arrStart, arrEnd + 1))
+  } else if (objStart !== -1 && objEnd > objStart) {
+    parsed = JSON.parse(cleaned.slice(objStart, objEnd + 1))
+  } else {
+    throw new Error('A IA não retornou uma estrutura JSON reconhecível.')
   }
-]`
 
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
-  if (apiKey) {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.8,
-          },
-        }),
-      }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && 'posts' in parsed && Array.isArray((parsed as { posts: unknown }).posts)
+      ? (parsed as { posts: unknown[] }).posts
+      : []
+
+  return list
+    .filter(
+      (item): item is { caption: string; visual_prompt: string } =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as { caption?: unknown }).caption === 'string' &&
+        typeof (item as { visual_prompt?: unknown }).visual_prompt === 'string'
     )
+    .map((item) => ({
+      caption: item.caption.trim(),
+      visual_prompt: item.visual_prompt.trim(),
+    }))
+    .filter((item) => item.caption.length > 0 && item.visual_prompt.length > 0)
+}
 
-    if (res.ok) {
-      const data = await res.json()
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '[]'
-      const parsed = JSON.parse(text) as Array<{ caption?: string; visual_prompt?: string }>
-      const valid = parsed.filter((item) => item.caption && item.visual_prompt)
-      if (valid.length > 0) return valid
+async function generateBatchPosts(theme: string, visualStyle: string | null, count: number): Promise<GeneratedPostItem[]> {
+  const styleHint = visualStyle?.trim() || 'Minimalist 3D futuristic dark glass aesthetic, clean editorial lighting, 4k'
+  const prompt = `Crie exatamente ${count} ideias distintas e complementares de posts para Instagram/Facebook sobre o tema: "${theme}".
+Cada item deve ter:
+- "caption": legenda persuasiva em português com gancho forte, conteúdo prático e 3 hashtags relevantes.
+- "visual_prompt": prompt visual detalhado em inglês descrevendo a imagem no estilo: ${styleHint}.`
+
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
+  if (geminiKey) {
+    try {
+      const ai = new GoogleGenAI({ apiKey: geminiKey })
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+        config: {
+          systemInstruction: 'Você é um gerador estruturado de conteúdo. Retorne exclusivamente JSON válido conforme o schema.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                caption: { type: Type.STRING },
+                visual_prompt: { type: Type.STRING },
+              },
+              required: ['caption', 'visual_prompt'],
+            },
+          },
+          temperature: 0.8,
+        },
+      })
+
+      if (response.text) {
+        const items = extractPostsFromRawText(response.text)
+        if (items.length > 0) return items
+      }
+    } catch {
+      // Continua para o fallback OpenRouter
     }
   }
 
-  const result = await generateSherpaReply('social-copywriter', [{ role: 'user', content: prompt }])
-  if ('error' in result) throw new Error(result.error)
+  const openRouterKey = process.env.OPENROUTER_API_KEY
+  if (!openRouterKey) {
+    throw new Error('Nenhuma chave de IA disponível (GEMINI_API_KEY ou OPENROUTER_API_KEY) para gerar o lote.')
+  }
 
-  const raw = result.reply.replace(/```json|```/gi, '').trim()
-  const jsonStart = raw.indexOf('[')
-  const jsonEnd = raw.lastIndexOf(']')
-  if (jsonStart === -1 || jsonEnd === -1) {
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${openRouterKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+      'X-Title': 'MultiAgentes Studio',
+    },
+    body: JSON.stringify({
+      model: 'google/gemma-4-31b-it:free',
+      messages: [
+        {
+          role: 'system',
+          content: 'Responda APENAS com um objeto JSON válido no formato {"posts":[{"caption":"...","visual_prompt":"..."}]}. Não escreva nenhuma explicação fora do JSON.',
+        },
+        { role: 'user', content: prompt },
+      ],
+      temperature: 0.7,
+    }),
+    cache: 'no-store',
+  })
+
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data?.error?.message || `OpenRouter retornou HTTP ${res.status}`)
+  }
+
+  const content = data?.choices?.[0]?.message?.content ?? ''
+  const items = extractPostsFromRawText(content)
+  if (!items.length) {
     throw new Error('A IA não retornou uma lista JSON válida.')
   }
 
-  const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)) as Array<{ caption?: string; visual_prompt?: string }>
-  return parsed.filter((item) => item.caption && item.visual_prompt)
+  return items
 }
 
 export async function generateQueueForRule(
@@ -129,8 +204,8 @@ export async function generateQueueForRule(
     return {
       user_id: rule.user_id,
       platform: rule.platform,
-      visual_prompt: item.visual_prompt!.trim(),
-      caption: item.caption!.trim(),
+      visual_prompt: item.visual_prompt,
+      caption: item.caption,
       model_id: rule.model_id || 'auto',
       aspect_ratio: rule.aspect_ratio || '4:5',
       scheduled_for: new Date(scheduledFor).toISOString(),
