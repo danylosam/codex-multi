@@ -62,67 +62,100 @@ async function generateAndStoreImage(post: QueuePost): Promise<string> {
     throw new Error('OPENROUTER_API_KEY não configurada para geração automática de arte.')
   }
 
-  const model = resolveImageModel(post.model_id)
+  const admin = getAdminClient()
+  const model = resolveImageModel(post.model_id, post.visual_prompt)
   const aspectHint = resolveAspectHint(post.aspect_ratio)
   const prompt = `${post.visual_prompt}. ${aspectHint}. High quality, clean composition, no garbled text.`
 
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${openRouterKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
-      'X-Title': 'MultiAgentes Studio',
-    },
-    body: JSON.stringify({
-      model: model.openRouterId,
-      messages: [{ role: 'user', content: prompt }],
-      modalities: ['image', 'text'],
-    }),
-    cache: 'no-store',
+  // 1. Debita créditos atomicamente antes de chamar a API paga
+  const { data: chargeResult, error: chargeError } = await admin.rpc('consume_user_credits', {
+    p_user_id: post.user_id,
+    p_amount: model.credits,
+    p_action_type: 'image_generation',
+    p_model_id: model.id,
+    p_reference_id: post.id,
+    p_description: `Geração de arte (${model.name}) para publicação`,
   })
 
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data?.error?.message || `Falha ao gerar imagem (${res.status})`)
+  if (chargeError) {
+    throw new Error(`Erro ao processar carteira de créditos: ${chargeError.message}`)
   }
 
-  const message = data?.choices?.[0]?.message
-  const imageDataUrl: string | undefined =
-    message?.images?.[0]?.image_url?.url ||
-    (Array.isArray(message?.content)
-      ? message.content.find((c: { type?: string }) => c.type === 'image_url')?.image_url?.url
-      : undefined)
-
-  if (!imageDataUrl) {
-    throw new Error('O modelo de IA não retornou nenhuma imagem válida.')
+  if (!chargeResult?.ok) {
+    const balance = chargeResult?.balance ?? 0
+    throw new Error(
+      `Saldo insuficiente (${balance} créditos disponíveis; ${model.credits} necessários para ${model.name}).`
+    )
   }
 
-  if (imageDataUrl.startsWith('http')) {
-    return imageDataUrl
+  // 2. Executa a geração com estorno garantido em caso de falha
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${openRouterKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+        'X-Title': 'MultiAgentes Studio',
+      },
+      body: JSON.stringify({
+        model: model.openRouterId,
+        messages: [{ role: 'user', content: prompt }],
+        modalities: ['image', 'text'],
+      }),
+      cache: 'no-store',
+    })
+
+    const data = await res.json()
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `Falha ao gerar imagem (${res.status})`)
+    }
+
+    const message = data?.choices?.[0]?.message
+    const imageDataUrl: string | undefined =
+      message?.images?.[0]?.image_url?.url ||
+      (Array.isArray(message?.content)
+        ? message.content.find((c: { type?: string }) => c.type === 'image_url')?.image_url?.url
+        : undefined)
+
+    if (!imageDataUrl) {
+      throw new Error('O modelo de IA não retornou nenhuma imagem válida.')
+    }
+
+    if (imageDataUrl.startsWith('http')) {
+      return imageDataUrl
+    }
+
+    const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/)
+    if (!match) {
+      throw new Error('Formato base64 inválido retornado pelo gerador de imagem.')
+    }
+
+    const mimeType = match[1]
+    const buffer = Buffer.from(match[2], 'base64')
+    const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg'
+    const filePath = `${post.user_id}/${post.id}-${Date.now()}.${ext}`
+
+    const { error: uploadError } = await admin.storage
+      .from(assetsBucket)
+      .upload(filePath, buffer, { contentType: mimeType, upsert: true })
+
+    if (uploadError) {
+      throw new Error(`Falha ao salvar arte no Storage: ${uploadError.message}`)
+    }
+
+    const { data: publicUrlData } = admin.storage.from(assetsBucket).getPublicUrl(filePath)
+    return publicUrlData.publicUrl
+  } catch (err) {
+    await admin.rpc('refund_user_credits', {
+      p_user_id: post.user_id,
+      p_amount: model.credits,
+      p_model_id: model.id,
+      p_reference_id: post.id,
+      p_description: `Estorno automático: falha ao gerar arte (${model.name})`,
+    })
+    throw err
   }
-
-  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/)
-  if (!match) {
-    throw new Error('Formato base64 inválido retornado pelo gerador de imagem.')
-  }
-
-  const mimeType = match[1]
-  const buffer = Buffer.from(match[2], 'base64')
-  const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg'
-  const filePath = `${post.user_id}/${post.id}-${Date.now()}.${ext}`
-
-  const admin = getAdminClient()
-  const { error: uploadError } = await admin.storage
-    .from(assetsBucket)
-    .upload(filePath, buffer, { contentType: mimeType, upsert: true })
-
-  if (uploadError) {
-    throw new Error(`Falha ao salvar arte no Storage: ${uploadError.message}`)
-  }
-
-  const { data: publicUrlData } = admin.storage.from(assetsBucket).getPublicUrl(filePath)
-  return publicUrlData.publicUrl
 }
 
 async function publishInstagram(post: QueuePost, imageUrl: string, integration: SocialIntegration) {

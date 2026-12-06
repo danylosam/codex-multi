@@ -1,31 +1,48 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { createAutopilotRule } from '@/app/(private)/workspace/publisher/actions'
-import { ASPECT_RATIOS, IMAGE_MODELS, STYLE_PRESETS } from '@/lib/ai/models'
+import { ASPECT_RATIOS, STYLE_PRESETS } from '@/lib/ai/models'
+import { ImageModelSelector } from '@/components/ai/ImageModelSelector'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { Bot, Coins, LoaderCircle, Sparkles } from 'lucide-react'
+import { Bot, LoaderCircle, Sparkles } from 'lucide-react'
 
 const hours = Array.from({ length: 24 }, (_, i) => ({
   value: String(i),
   label: `${String(i).padStart(2, '0')}:00`,
 }))
 
-export function AutopilotModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function AutopilotModal({
+  open,
+  onOpenChange,
+  walletBalance,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  walletBalance?: number
+}) {
   const [pending, setPending] = useState(false)
   const [platform, setPlatform] = useState('instagram')
   const [modelId, setModelId] = useState('auto')
   const [aspectRatio, setAspectRatio] = useState('4:5')
   const [visualStyle, setVisualStyle] = useState('')
-  const [startHour, setStartHour] = useState('6')
-  const [endHour, setEndHour] = useState('12')
-  const [intervalHours, setIntervalHours] = useState('1')
+  const [startHour, setStartHour] = useState('8')
+  const [endHour, setEndHour] = useState('18')
+  const [intervalHours, setIntervalHours] = useState('4')
+
+  const dailyPostsCount = useMemo(() => {
+    const start = Number(startHour)
+    const end = Math.max(start, Number(endHour))
+    const step = Math.max(1, Number(intervalHours))
+    let count = 0
+    for (let h = start; h <= end; h += step) count++
+    return Math.max(1, count)
+  }, [startHour, endHour, intervalHours])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -56,27 +73,15 @@ export function AutopilotModal({ open, onOpenChange }: { open: boolean; onOpenCh
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-5">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label>Modelo de Imagem</Label>
-              <Select value={modelId} onValueChange={(v) => v && setModelId(v)}>
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {IMAGE_MODELS.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      <span className="flex items-center gap-2">
-                        <span>{m.name}</span>
-                        <span className="inline-flex items-center gap-0.5 text-xs text-amber-500">
-                          <Coins className="size-3" /> {m.credits}
-                        </span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <input type="hidden" name="model_id" value={modelId} />
-            </div>
+          <ImageModelSelector
+            value={modelId}
+            onChange={setModelId}
+            walletBalance={walletBalance}
+            multiplier={dailyPostsCount}
+            label={`Modelo de Imagem (${dailyPostsCount} ${dailyPostsCount === 1 ? 'post/dia' : 'posts/dia'})`}
+          />
 
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Proporção</Label>
               <Select value={aspectRatio} onValueChange={(v) => v && setAspectRatio(v)}>
@@ -89,9 +94,7 @@ export function AutopilotModal({ open, onOpenChange }: { open: boolean; onOpenCh
               </Select>
               <input type="hidden" name="aspect_ratio" value={aspectRatio} />
             </div>
-          </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Canal</Label>
               <Select value={platform} onValueChange={(v) => v && setPlatform(v)}>
@@ -103,25 +106,22 @@ export function AutopilotModal({ open, onOpenChange }: { open: boolean; onOpenCh
               </Select>
               <input type="hidden" name="platform" value={platform} />
             </div>
+          </div>
 
+          <div className="grid gap-4 sm:grid-cols-3">
             <div className="space-y-2">
               <Label>Frequência</Label>
               <Select value={intervalHours} onValueChange={(v) => v && setIntervalHours(v)}>
                 <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="1">De hora em hora (1h)</SelectItem>
-                  <SelectItem value="2">A cada 2 horas</SelectItem>
-                  <SelectItem value="3">A cada 3 horas</SelectItem>
-                  <SelectItem value="4">A cada 4 horas</SelectItem>
-                  <SelectItem value="6">A cada 6 horas</SelectItem>
-                  <SelectItem value="24">1x por dia (no horário inicial)</SelectItem>
+                  {[1, 2, 3, 4, 6, 8, 12, 24].map((h) => (
+                    <SelectItem key={h} value={String(h)}>A cada {h}h</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
               <input type="hidden" name="interval_hours" value={intervalHours} />
             </div>
-          </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Início diário (Brasília)</Label>
               <Select value={startHour} onValueChange={(v) => v && setStartHour(v)}>
@@ -175,19 +175,20 @@ export function AutopilotModal({ open, onOpenChange }: { open: boolean; onOpenCh
                 </button>
               ))}
             </div>
-            <Input
+            <Textarea
               id="visual_style"
               name="visual_style"
+              rows={2}
               value={visualStyle}
               onChange={(e) => setVisualStyle(e.target.value)}
-              placeholder="Escolha um atalho acima ou descreva o estilo visual..."
+              placeholder="Escolha um estilo acima ou descreva a estética visual..."
             />
           </div>
 
           <div className="flex justify-end gap-2 border-t border-border pt-4">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
             <Button type="submit" disabled={pending}>
-              {pending ? <><LoaderCircle className="animate-spin" />Gerando esteira com IA…</> : <><Bot />Ativar Piloto Automático</>}
+              {pending ? <><LoaderCircle className="animate-spin" />Ativando…</> : <><Bot />Ativar Piloto Automático</>}
             </Button>
           </div>
         </form>

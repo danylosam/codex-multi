@@ -3,23 +3,26 @@
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { createSocialPost, generateSocialCaption } from '@/app/(private)/workspace/publisher/actions'
-import { ASPECT_RATIOS, IMAGE_MODELS, STYLE_PRESETS } from '@/lib/ai/models'
+import { ASPECT_RATIOS, STYLE_PRESETS } from '@/lib/ai/models'
+import { ImageModelSelector } from '@/components/ai/ImageModelSelector'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { CalendarClock, Coins, LoaderCircle, Send, Sparkles, Wand2 } from 'lucide-react'
+import { CalendarClock, LoaderCircle, Send, Sparkles, Wand2 } from 'lucide-react'
 
 export function PostScheduleModal({
   open,
   onOpenChange,
   intent,
+  walletBalance,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   intent: 'create' | 'schedule'
+  walletBalance?: number
 }) {
   const [pending, setPending] = useState(false)
   const [generatingCaption, setGeneratingCaption] = useState(false)
@@ -29,6 +32,7 @@ export function PostScheduleModal({
   const [caption, setCaption] = useState('')
   const [promptImage, setPromptImage] = useState('')
   const [briefing, setBriefing] = useState('')
+  const [hasCustomFile, setHasCustomFile] = useState(false)
 
   async function handleGenerateCaption() {
     setGeneratingCaption(true)
@@ -62,6 +66,7 @@ export function PostScheduleModal({
     setCaption('')
     setPromptImage('')
     setBriefing('')
+    setHasCustomFile(false)
     onOpenChange(false)
   }
 
@@ -81,7 +86,7 @@ export function PostScheduleModal({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-5">
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Canal</Label>
               <Select value={platform} onValueChange={(v) => v && setPlatform(v)}>
@@ -92,26 +97,6 @@ export function PostScheduleModal({
                 </SelectContent>
               </Select>
               <input type="hidden" name="platform" value={platform} />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Modelo de Imagem</Label>
-              <Select value={modelId} onValueChange={(v) => v && setModelId(v)}>
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {IMAGE_MODELS.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      <span className="flex items-center gap-2">
-                        <span>{m.name}</span>
-                        <span className="inline-flex items-center gap-0.5 text-xs text-amber-500">
-                          <Coins className="size-3" /> {m.credits}
-                        </span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <input type="hidden" name="model_id" value={modelId} />
             </div>
 
             <div className="space-y-2">
@@ -127,6 +112,13 @@ export function PostScheduleModal({
               <input type="hidden" name="aspect_ratio" value={aspectRatio} />
             </div>
           </div>
+
+          <ImageModelSelector
+            value={modelId}
+            onChange={setModelId}
+            walletBalance={walletBalance}
+            multiplier={hasCustomFile ? 0 : 1}
+          />
 
           <div className="space-y-2 rounded-xl border border-border bg-muted/30 p-3.5">
             <Label htmlFor="briefing" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -185,8 +177,14 @@ export function PostScheduleModal({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="image">Ou envie imagem própria (opcional)</Label>
-              <Input id="image" name="image" type="file" accept="image/png,image/jpeg,image/webp" />
+              <Label htmlFor="image">Ou envie imagem própria (grátis)</Label>
+              <Input
+                id="image"
+                name="image"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => setHasCustomFile(Boolean(e.target.files?.length))}
+              />
             </div>
 
             <div className="space-y-2">

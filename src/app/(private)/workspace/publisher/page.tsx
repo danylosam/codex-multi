@@ -15,7 +15,7 @@ export default async function PublisherPage() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
-  const [{ data: postsData }, { data: rulesData }, { data: integration }] = await Promise.all([
+  const [{ data: postsData }, { data: rulesData }, { data: integration }, { data: wallet }] = await Promise.all([
     supabase.from('social_posts_queue').select('*').order('scheduled_for', { ascending: true }),
     supabase.from('social_autopilot_rules').select('*').order('created_at', { ascending: false }),
     user
@@ -26,6 +26,9 @@ export default async function PublisherPage() {
           .eq('provider', 'meta')
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    user
+      ? supabase.from('user_wallets').select('balance').eq('user_id', user.id).maybeSingle()
+      : Promise.resolve({ data: null }),
   ])
 
   const posts = (postsData ?? []) as PublisherPost[]
@@ -35,6 +38,7 @@ export default async function PublisherPage() {
 
   const instagramConnected = Boolean(integration?.instagram_account_id)
   const facebookConnected = Boolean(integration?.facebook_page_id)
+  const walletBalance = typeof wallet?.balance === 'number' ? wallet.balance : 500
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 px-5 py-8 lg:px-9">
@@ -42,6 +46,7 @@ export default async function PublisherPage() {
         instagramConnected={instagramConnected}
         facebookConnected={facebookConnected}
         username={integration?.instagram_username ?? undefined}
+        walletBalance={walletBalance}
       />
 
       {!instagramConnected && !facebookConnected && (
