@@ -26,8 +26,8 @@ export const IMAGE_MODELS: ImageModelOption[] = [
   },
   {
     id: 'gpt-image',
-    openRouterId: 'openai/gpt-image-1',
-    name: 'GPT Image',
+    openRouterId: 'google/gemini-3-pro-image-preview',
+    name: 'Nano Banana Pro',
     badge: 'Texto Nítido',
     credits: 140,
     description: 'Ideal para flyers, ofertas e peças com tipografia integrada',
@@ -65,7 +65,7 @@ export const STYLE_PRESETS = [
 
 export function resolveImageModel(modelId?: string | null, prompt?: string): ImageModelOption {
   if (!modelId || modelId === 'auto') {
-    const wantsText = prompt && /(flyer|texto|desconto|oferta|promo|typography|headline|banner)/i.test(prompt)
+    const wantsText = prompt && /(flyer|texto|desconto|oferta|promo|typography|tipogr|headline|banner)/i.test(prompt)
     return IMAGE_MODELS.find((m) => m.id === (wantsText ? 'gpt-image' : 'nano-banana'))!
   }
   return IMAGE_MODELS.find((m) => m.id === modelId) ?? IMAGE_MODELS[1]

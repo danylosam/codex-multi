@@ -67,7 +67,6 @@ async function generateAndStoreImage(post: QueuePost): Promise<string> {
   const aspectHint = resolveAspectHint(post.aspect_ratio)
   const prompt = `${post.visual_prompt}. ${aspectHint}. High quality, clean composition, no garbled text.`
 
-  // 1. Debita créditos atomicamente antes de chamar a API paga
   const { data: chargeResult, error: chargeError } = await admin.rpc('consume_user_credits', {
     p_user_id: post.user_id,
     p_amount: model.credits,
@@ -88,27 +87,38 @@ async function generateAndStoreImage(post: QueuePost): Promise<string> {
     )
   }
 
-  // 2. Executa a geração com estorno garantido em caso de falha
   try {
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${openRouterKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
-        'X-Title': 'MultiAgentes Studio',
-      },
-      body: JSON.stringify({
-        model: model.openRouterId,
-        messages: [{ role: 'user', content: prompt }],
-        modalities: ['image', 'text'],
-      }),
-      cache: 'no-store',
-    })
+    const candidateModels = Array.from(new Set([model.openRouterId, 'google/gemini-2.5-flash-image']))
+    let data: any = null
+    let lastError = ''
 
-    const data = await res.json()
-    if (!res.ok) {
-      throw new Error(data?.error?.message || `Falha ao gerar imagem (${res.status})`)
+    for (const candidateModel of candidateModels) {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openRouterKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+          'X-Title': 'MultiAgentes Studio',
+        },
+        body: JSON.stringify({
+          model: candidateModel,
+          messages: [{ role: 'user', content: prompt }],
+          modalities: ['image', 'text'],
+        }),
+        cache: 'no-store',
+      })
+
+      const json = await res.json()
+      if (res.ok && !json?.error) {
+        data = json
+        break
+      }
+      lastError = json?.error?.message || `Falha ao gerar imagem (${res.status})`
+    }
+
+    if (!data) {
+      throw new Error(lastError || 'Nenhum provedor de imagem respondeu.')
     }
 
     const message = data?.choices?.[0]?.message
@@ -208,7 +218,6 @@ async function publishFacebook(post: QueuePost, imageUrl: string, integration: S
 export async function processQueueItem(postId: string) {
   const admin = getAdminClient()
 
-  // Reserva o item atomicamente para evitar publicação duplicada
   const { data: post, error: claimError } = await admin
     .from('social_posts_queue')
     .update({ status: 'processing', error_message: null })
@@ -224,7 +233,6 @@ export async function processQueueItem(postId: string) {
   const queuePost = post as QueuePost
 
   try {
-    // 1. Busca credenciais OAuth do usuário na tabela social_integrations
     const { data: integration, error: intError } = await admin
       .from('social_integrations')
       .select('facebook_page_id, instagram_account_id, access_token, token_expires_at')
@@ -241,21 +249,18 @@ export async function processQueueItem(postId: string) {
       throw new Error('Token da Meta expirado. Reconecte sua conta em Workspace > Integrações.')
     }
 
-    // 2. Gera imagem se ainda não existir
     let imageUrl = queuePost.image_url
     if (!imageUrl) {
       imageUrl = await generateAndStoreImage(queuePost)
       await admin.from('social_posts_queue').update({ image_url: imageUrl }).eq('id', queuePost.id)
     }
 
-    // 3. Publica no canal selecionado
     if (queuePost.platform === 'facebook') {
       await publishFacebook(queuePost, imageUrl, socialIntegration)
     } else {
       await publishInstagram(queuePost, imageUrl, socialIntegration)
     }
 
-    // 4. Conclui na esteira
     await admin
       .from('social_posts_queue')
       .update({

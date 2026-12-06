@@ -49,7 +49,8 @@ export async function createSocialPost(formData: FormData) {
   let scheduledFor = new Date().toISOString()
   const publishImmediately = !scheduledInput
   if (scheduledInput) {
-    const date = new Date(scheduledInput)
+    const hasOffset = /(Z|[+-]\d{2}:\d{2})$/.test(scheduledInput)
+    const date = new Date(hasOffset ? scheduledInput : `${scheduledInput}:00-03:00`)
     if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) {
       return { error: 'Escolha uma data futura para o agendamento.' }
     }
