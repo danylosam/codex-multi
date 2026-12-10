@@ -1,10 +1,10 @@
 'use server'
 
+import { pregeneratePostImage, processQueueItem } from '@/lib/social/publisher'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { generateSherpaReply } from '@/lib/ai/sherpa-service'
 import { generateQueueForRule, type AutopilotRule } from '@/lib/social/autopilot'
-import { processQueueItem } from '@/lib/social/publisher'
 
 const bucket = 'social-assets'
 const maxImageSize = 10 * 1024 * 1024
@@ -227,5 +227,28 @@ export async function deleteAutopilotRule(ruleId: string) {
     .eq('user_id', user.id)
   if (error) return { error: error.message }
   revalidatePath('/workspace/publisher')
+  return { success: true }
+}
+
+export async function generatePostPreview(postId: string, forceRegenerate = false) {
+  const { supabase, user } = await getUser()
+  const { data: post } = await supabase
+    .from('social_posts_queue')
+    .select('id')
+    .eq('id', postId)
+    .eq('user_id', user.id)
+    .maybeSingle()
+
+  if (!post) {
+    return { error: 'Publicação não encontrada.' }
+  }
+
+  const result = await pregeneratePostImage(postId, forceRegenerate)
+  revalidatePath('/workspace/publisher')
+
+  if ('error' in result && result.error) {
+    return { error: result.error }
+  }
+
   return { success: true }
 }

@@ -6,6 +6,7 @@ import { resolveAspectHint, resolveImageModel } from '@/lib/ai/models'
 const apiVersion = process.env.META_GRAPH_API_VERSION || 'v25.0'
 const graphBase = `https://graph.facebook.com/${apiVersion}`
 const assetsBucket = 'social-assets'
+const PREVIEW_LEAD_MINUTES = 30
 
 type QueuePost = {
   id: string
@@ -168,6 +169,48 @@ async function generateAndStoreImage(post: QueuePost): Promise<string> {
   }
 }
 
+export async function pregeneratePostImage(postId: string, forceRegenerate = false) {
+  const admin = getAdminClient()
+
+  const { data: post, error } = await admin
+    .from('social_posts_queue')
+    .select('*')
+    .eq('id', postId)
+    .in('status', ['pending', 'failed'])
+    .maybeSingle()
+
+  if (error || !post) {
+    return { id: postId, skipped: true }
+  }
+
+  const queuePost = post as QueuePost
+  if (queuePost.image_url && !forceRegenerate) {
+    return { id: postId, imageUrl: queuePost.image_url, alreadyGenerated: true }
+  }
+
+  try {
+    const imageUrl = await generateAndStoreImage(queuePost)
+    await admin
+      .from('social_posts_queue')
+      .update({
+        image_url: imageUrl,
+        status: 'pending',
+        error_message: null,
+      })
+      .eq('id', queuePost.id)
+
+    return { id: queuePost.id, status: 'preview_ready', imageUrl }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao gerar prévia da imagem.'
+    await admin
+      .from('social_posts_queue')
+      .update({ error_message: message })
+      .eq('id', queuePost.id)
+
+    return { id: queuePost.id, status: 'preview_failed', error: message }
+  }
+}
+
 async function publishInstagram(post: QueuePost, imageUrl: string, integration: SocialIntegration) {
   const igUserId = integration.instagram_account_id
   const token = integration.access_token
@@ -288,8 +331,11 @@ export async function processQueueItem(postId: string) {
 
 export async function processDueSocialQueue(limit = 5) {
   const admin = getAdminClient()
-  const nowIso = new Date().toISOString()
+  const now = new Date()
+  const nowIso = now.toISOString()
+  const previewHorizonIso = new Date(now.getTime() + PREVIEW_LEAD_MINUTES * 60_000).toISOString()
 
+  // 1. Publica os posts cujo horário já chegou
   const { data: duePosts, error } = await admin
     .from('social_posts_queue')
     .select('id')
@@ -305,6 +351,21 @@ export async function processDueSocialQueue(limit = 5) {
   const results = []
   for (const row of duePosts ?? []) {
     results.push(await processQueueItem(row.id))
+  }
+
+  // 2. Pré-gera a imagem dos posts agendados nos próximos 30 minutos para pré-visualização
+  const { data: upcomingPosts } = await admin
+    .from('social_posts_queue')
+    .select('id')
+    .eq('status', 'pending')
+    .is('image_url', null)
+    .gt('scheduled_for', nowIso)
+    .lte('scheduled_for', previewHorizonIso)
+    .order('scheduled_for', { ascending: true })
+    .limit(3)
+
+  for (const row of upcomingPosts ?? []) {
+    results.push(await pregeneratePostImage(row.id, false))
   }
 
   return results
