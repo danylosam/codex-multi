@@ -66,7 +66,19 @@ async function generateAndStoreImage(post: QueuePost): Promise<string> {
   const admin = getAdminClient()
   const model = resolveImageModel(post.model_id, post.visual_prompt)
   const aspectHint = resolveAspectHint(post.aspect_ratio)
-  const prompt = `${post.visual_prompt}. ${aspectHint}. High quality, clean composition, no garbled text.`
+
+  // Busca a direção visual salva no Cofre de DNA da Marca do usuário
+  const { data: brandDna } = await admin
+    .from('brand_dna')
+    .select('visual_direction')
+    .eq('user_id', post.user_id)
+    .maybeSingle()
+
+  const visualStyleHint = brandDna?.visual_direction
+    ? ` Brand visual style: ${brandDna.visual_direction}.`
+    : ''
+
+  const prompt = `${post.visual_prompt}.${visualStyleHint} ${aspectHint}. High quality, clean composition, no garbled text.`
 
   const { data: chargeResult, error: chargeError } = await admin.rpc('consume_user_credits', {
     p_user_id: post.user_id,

@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { generateSherpaReply } from '@/lib/ai/sherpa-service'
 import { generateQueueForRule, type AutopilotRule } from '@/lib/social/autopilot'
+import { formatBrandDnaContext } from '@/lib/brand/dna'
 
 const bucket = 'social-assets'
 const maxImageSize = 10 * 1024 * 1024
@@ -18,10 +19,30 @@ async function getUser() {
 }
 
 export async function generateSocialCaption(briefing: string) {
-  await getUser()
+  const { supabase, user } = await getUser()
   const cleanBriefing = briefing.trim().slice(0, 2500)
-  if (cleanBriefing.length < 12) return { error: 'Descreva o produto, o público e o objetivo da publicação.' }
-  const result = await generateSherpaReply('social-copywriter', [{ role: 'user', content: cleanBriefing }])
+  if (cleanBriefing.length < 12) {
+    return { error: 'Descreva o produto, o público e o objetivo da publicação.' }
+  }
+
+  // 1. Busca o DNA da Marca salvo pelo usuário no Supabase
+  const { data: dna } = await supabase
+    .from('brand_dna')
+    .select('*')
+    .eq('user_id', user.id)
+    .maybeSingle()
+
+  // 2. Transforma os dados da marca em texto estruturado e anexa ao pedido
+  const brandContext = formatBrandDnaContext(dna)
+  const enrichedPrompt = brandContext
+    ? `${cleanBriefing}${brandContext}`
+    : cleanBriefing
+
+  // 3. Envia para o Sherpa gerar a legenda já respeitando o tom e público da marca
+  const result = await generateSherpaReply('social-copywriter', [
+    { role: 'user', content: enrichedPrompt },
+  ])
+
   if ('error' in result) return { error: result.error }
   return { caption: result.reply }
 }
