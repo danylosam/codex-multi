@@ -1,5 +1,7 @@
 import { GoogleGenAI } from '@google/genai'
 import { getSystemPrompt } from './prompts'
+import { createClient } from '@/lib/supabase/server'
+import { formatBrandDnaContext } from '@/lib/brand/dna'
 
 export type SherpaMessage = {
   role: 'user' | 'assistant'
@@ -11,7 +13,7 @@ export type SherpaReply =
   | { error: string }
 
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3-flash-preview'] as const
-const OPENROUTER_MODEL = 'google/gemini-2.5-flash'
+const OPENROUTER_MODEL = process.env.OPENROUTER_TEXT_MODEL || 'openai/gpt-4o-mini'
 const GEMINI_TIMEOUT_MS = 8_000
 const OPENROUTER_TIMEOUT_MS = 10_000
 
@@ -19,12 +21,37 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
+async function resolveBrandContextForCurrentUser(): Promise<string> {
+  try {
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) return ''
+
+    const { data: dna } = await supabase
+      .from('brand_dna')
+      .select('*')
+      .eq('user_id', user.id)
+      .maybeSingle()
+
+    return formatBrandDnaContext(dna)
+  } catch {
+    return ''
+  }
+}
+
 export async function generateSherpaReply(
   agentId: string,
   conversation: SherpaMessage[],
 ): Promise<SherpaReply> {
-  const systemPrompt = getSystemPrompt(agentId)
-  if (!systemPrompt) return { error: 'Especialista não encontrado.' }
+  const baseSystemPrompt = getSystemPrompt(agentId)
+  if (!baseSystemPrompt) return { error: 'Especialista não encontrado.' }
+
+  const brandContext = await resolveBrandContextForCurrentUser()
+  const systemPrompt = brandContext
+    ? `${baseSystemPrompt}${brandContext}`
+    : baseSystemPrompt
 
   const messages = conversation.slice(-12).map(({ role, content }) => ({
     role,

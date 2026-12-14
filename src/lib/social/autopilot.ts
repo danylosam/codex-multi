@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { GoogleGenAI } from '@google/genai'
+import { formatBrandDnaContext, type BrandDna } from '@/lib/brand/dna'
 
 export type AutopilotRule = {
   id: string
@@ -91,13 +92,24 @@ function extractPostsFromRawText(rawText: string): GeneratedPostItem[] {
     .filter((item) => item.caption.length > 0 && item.visual_prompt.length > 0)
 }
 
-async function generateBatchPosts(theme: string, visualStyle: string | null, count: number): Promise<GeneratedPostItem[]> {
-  const styleHint = visualStyle?.trim() || 'Minimalist 3D futuristic dark glass aesthetic, clean editorial lighting, 4k'
-  const prompt = `Crie exatamente ${count} ideias distintas e complementares de posts para Instagram/Facebook sobre o tema: "${theme}".
+async function generateBatchPosts(
+  theme: string,
+  visualStyle: string | null,
+  count: number,
+  brandDna?: Partial<BrandDna> | null
+): Promise<GeneratedPostItem[]> {
+  const styleHint =
+    visualStyle?.trim() ||
+    brandDna?.visual_direction?.trim() ||
+    'Minimalist 3D futuristic dark glass aesthetic, clean editorial lighting, 4k'
+
+  const brandContext = formatBrandDnaContext(brandDna)
+
+  const prompt = `Crie exatamente ${count} ideias distintas e complementares de posts para Instagram/Facebook sobre o tema: "${theme}".${brandContext}
 Responda APENAS com um array JSON válido (sem markdown, sem texto antes ou depois) neste formato exato:
 [
   {
-    "caption": "legenda persuasiva em português com gancho forte, conteúdo prático e 3 hashtags",
+    "caption": "legenda persuasiva em português seguindo rigorosamente o tom de voz, público e restrições do DNA da Marca (se informado), com gancho forte, conteúdo prático e 3 hashtags",
     "visual_prompt": "detailed visual prompt in English in the style: ${styleHint}"
   }
 ]`
@@ -130,11 +142,15 @@ Responda APENAS com um array JSON válido (sem markdown, sem texto antes ou depo
 
   const openRouterKey = process.env.OPENROUTER_API_KEY
   if (openRouterKey) {
-    const paidModels = [
-      process.env.OPENROUTER_TEXT_MODEL,
-      'google/gemini-2.5-flash',
-      'openai/gpt-4o-mini',
-    ].filter((m): m is string => Boolean(m))
+    const paidModels = Array.from(
+      new Set(
+        [
+          process.env.OPENROUTER_TEXT_MODEL,
+          'openai/gpt-4o-mini',
+          'openrouter/auto',
+        ].filter((m): m is string => Boolean(m))
+      )
+    )
 
     for (const orModel of paidModels) {
       try {
@@ -193,7 +209,19 @@ export async function generateQueueForRule(
     return { created: 0, dateStr }
   }
 
-  const generated = await generateBatchPosts(rule.theme, rule.visual_style, slots.length)
+  // Carrega o DNA da Marca do usuário para orientar legendas e direção visual do Piloto Automático
+  const { data: brandDna } = await supabase
+    .from('brand_dna')
+    .select('*')
+    .eq('user_id', rule.user_id)
+    .maybeSingle()
+
+  const generated = await generateBatchPosts(
+    rule.theme,
+    rule.visual_style,
+    slots.length,
+    brandDna as Partial<BrandDna> | null
+  )
   if (!generated.length) {
     throw new Error('Nenhum conteúdo foi gerado para os horários selecionados.')
   }
