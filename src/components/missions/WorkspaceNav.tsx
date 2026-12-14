@@ -2,17 +2,16 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { AudioLines, Cable, ChartNoAxesColumn, LayoutGrid, Send, Target } from 'lucide-react'
+import { Cable, Dna, LibraryBig, Rocket, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from 'cn'
 
 const navigation = [
-  { href: '/workspace', label: 'Missões', icon: LayoutGrid },
-  { href: '/workspace/vsl-writer', label: 'Sherpa Copywriter', icon: AudioLines },
-  { href: '/workspace/funnel-architect', label: 'Sherpa de Funil', icon: Target },
-  { href: '/workspace/traffic-analyst', label: 'Sherpa de Tráfego', icon: ChartNoAxesColumn },
+  { href: '/workspace/marca', label: 'DNA da Marca', icon: Dna },
+  { href: '/workspace/campanhas', label: 'Campanhas Sprint', icon: Rocket },
+  { href: '/workspace/playbooks', label: 'Playbooks Prontos', icon: LibraryBig },
   { href: '/workspace/publisher', label: 'Esteira Social', icon: Send },
-  { href: '/workspace/integracoes', label: 'Integrações', icon: Cable },
+  { href: '/workspace/integracoes', label: 'Integrações Meta', icon: Cable },
 ]
 
 export function WorkspaceNav() {
@@ -21,7 +20,7 @@ export function WorkspaceNav() {
   return (
     <nav aria-label="Navegação principal" className="flex flex-col items-center gap-2">
       {navigation.map(({ href, label, icon: Icon }) => {
-        const active = href === '/workspace' ? pathname === href : pathname === href || pathname.startsWith(`${href}/`)
+        const active = pathname === href || pathname.startsWith(`${href}/`)
         return (
           <Button
             key={href}
@@ -31,7 +30,12 @@ export function WorkspaceNav() {
             aria-label={label}
             aria-current={active ? 'page' : undefined}
             title={label}
-            className={cn('size-11 rounded-xl', active ? 'bg-secondary text-secondary-foreground hover:bg-secondary' : 'text-muted-foreground')}
+            className={cn(
+              'size-11 rounded-xl transition-colors',
+              active
+                ? 'bg-primary/15 text-primary hover:bg-primary/20'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
           >
             <Icon data-icon="inline-start" />
           </Button>

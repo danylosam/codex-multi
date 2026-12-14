@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { createSocialPost, generateSocialCaption } from '@/app/(private)/workspace/publisher/actions'
 import { ASPECT_RATIOS, STYLE_PRESETS } from '@/lib/ai/models'
@@ -15,16 +15,27 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { CalendarClock, LoaderCircle, Send, Sparkles, Wand2 } from 'lucide-react'
 
+export type PostModalPrefill = {
+  sherpaId?: SherpaSpecialistId
+  modelId?: string
+  aspectRatio?: string
+  briefing?: string
+  promptImage?: string
+  caption?: string
+}
+
 export function PostScheduleModal({
   open,
   onOpenChange,
   intent,
   walletBalance,
+  prefill,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   intent: 'create' | 'schedule'
   walletBalance?: number
+  prefill?: PostModalPrefill | null
 }) {
   const [pending, setPending] = useState(false)
   const [generatingCaption, setGeneratingCaption] = useState(false)
@@ -36,6 +47,16 @@ export function PostScheduleModal({
   const [promptImage, setPromptImage] = useState('')
   const [briefing, setBriefing] = useState('')
   const [hasCustomFile, setHasCustomFile] = useState(false)
+
+  useEffect(() => {
+    if (!open || !prefill) return
+    if (prefill.sherpaId) setSherpaId(prefill.sherpaId)
+    if (prefill.modelId) setModelId(prefill.modelId)
+    if (prefill.aspectRatio) setAspectRatio(prefill.aspectRatio)
+    if (prefill.briefing !== undefined) setBriefing(prefill.briefing)
+    if (prefill.promptImage !== undefined) setPromptImage(prefill.promptImage)
+    if (prefill.caption !== undefined) setCaption(prefill.caption)
+  }, [open, prefill])
 
   function handleSherpaSelect(specialist: SherpaSpecialist) {
     setSherpaId(specialist.id)
