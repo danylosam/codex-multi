@@ -4,7 +4,9 @@ import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { createSocialPost, generateSocialCaption } from '@/app/(private)/workspace/publisher/actions'
 import { ASPECT_RATIOS, STYLE_PRESETS } from '@/lib/ai/models'
+import type { SherpaSpecialist, SherpaSpecialistId } from '@/lib/ai/sherpas'
 import { ImageModelSelector } from '@/components/ai/ImageModelSelector'
+import { SherpaSelector } from './SherpaSelector'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -26,17 +28,26 @@ export function PostScheduleModal({
 }) {
   const [pending, setPending] = useState(false)
   const [generatingCaption, setGeneratingCaption] = useState(false)
+  const [sherpaId, setSherpaId] = useState<SherpaSpecialistId>('copywriter')
   const [platform, setPlatform] = useState('instagram')
-  const [modelId, setModelId] = useState('auto')
+  const [modelId, setModelId] = useState('gpt-image')
   const [aspectRatio, setAspectRatio] = useState('4:5')
   const [caption, setCaption] = useState('')
   const [promptImage, setPromptImage] = useState('')
   const [briefing, setBriefing] = useState('')
   const [hasCustomFile, setHasCustomFile] = useState(false)
 
+  function handleSherpaSelect(specialist: SherpaSpecialist) {
+    setSherpaId(specialist.id)
+    setModelId(specialist.recommendedModelId)
+    if (!promptImage.trim()) {
+      setPromptImage(specialist.defaultVisualDirection)
+    }
+  }
+
   async function handleGenerateCaption() {
     setGeneratingCaption(true)
-    const res = await generateSocialCaption(briefing || promptImage)
+    const res = await generateSocialCaption(briefing || promptImage, sherpaId)
     setGeneratingCaption(false)
     if (res.error) {
       toast.error('Não foi possível gerar a legenda', { description: res.error })
@@ -44,7 +55,7 @@ export function PostScheduleModal({
     }
     if (res.caption) {
       setCaption(res.caption)
-      toast.success('Legenda gerada pelo Sherpa!')
+      toast.success('Legenda redigida pelo Sherpa especialista!')
     }
   }
 
@@ -54,6 +65,7 @@ export function PostScheduleModal({
     const formData = new FormData(event.currentTarget)
     formData.set('caption', caption)
     formData.set('prompt_image', promptImage)
+    formData.set('sherpa_id', sherpaId)
     const result = await createSocialPost(formData)
     setPending(false)
 
@@ -78,14 +90,17 @@ export function PostScheduleModal({
             {intent === 'schedule' ? <CalendarClock className="size-5" /> : <Sparkles className="size-5" />}
           </div>
           <DialogTitle className="text-xl">
-            {intent === 'schedule' ? 'Agendar publicação' : 'Novo post com Sherpa'}
+            {intent === 'schedule' ? 'Agendar publicação' : 'Novo post com Conselho de Sherpas'}
           </DialogTitle>
           <DialogDescription>
-            Escolha o motor visual, a proporção e o conteúdo. Se não enviar imagem própria, a IA gera a arte automaticamente.
+            Selecione o especialista que vai conduzir a estratégia, o motor visual e o conteúdo da publicação.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          <SherpaSelector value={sherpaId} onSelect={handleSherpaSelect} />
+          <input type="hidden" name="sherpa_id" value={sherpaId} />
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Canal</Label>
@@ -122,14 +137,14 @@ export function PostScheduleModal({
 
           <div className="space-y-2 rounded-xl border border-border bg-muted/30 p-3.5">
             <Label htmlFor="briefing" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Assistente Sherpa (opcional)
+              Briefing para o Sherpa selecionado
             </Label>
             <div className="flex gap-2">
               <Input
                 id="briefing"
                 value={briefing}
                 onChange={(e) => setBriefing(e.target.value)}
-                placeholder="Descreva o objetivo do post para o Sherpa redigir a legenda..."
+                placeholder="Ex.: Oferta relâmpago de fone bluetooth com 40% OFF..."
               />
               <Button type="button" variant="secondary" onClick={handleGenerateCaption} disabled={generatingCaption}>
                 {generatingCaption ? <LoaderCircle className="size-4 animate-spin" /> : <><Wand2 className="size-4" />Gerar</>}
@@ -146,7 +161,7 @@ export function PostScheduleModal({
               rows={4}
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
-              placeholder="Escreva a legenda ou gere acima com o Sherpa..."
+              placeholder="Escreva a legenda ou clique em Gerar acima para o Sherpa redigir..."
             />
           </div>
 

@@ -1,11 +1,12 @@
 'use server'
 
-import { pregeneratePostImage, processQueueItem } from '@/lib/social/publisher'
 import { revalidatePath } from 'next/cache'
+import { GoogleGenAI } from '@google/genai'
 import { createClient } from '@/lib/supabase/server'
-import { generateSherpaReply } from '@/lib/ai/sherpa-service'
+import { pregeneratePostImage, processQueueItem } from '@/lib/social/publisher'
 import { generateQueueForRule, type AutopilotRule } from '@/lib/social/autopilot'
 import { formatBrandDnaContext } from '@/lib/brand/dna'
+import { getSherpaSpecialist } from '@/lib/ai/sherpas'
 
 const bucket = 'social-assets'
 const maxImageSize = 10 * 1024 * 1024
@@ -18,39 +19,103 @@ async function getUser() {
   return { supabase, user }
 }
 
-export async function generateSocialCaption(briefing: string) {
+export async function generateSocialCaption(briefing: string, sherpaId?: string) {
   const { supabase, user } = await getUser()
   const cleanBriefing = briefing.trim().slice(0, 2500)
   if (cleanBriefing.length < 12) {
     return { error: 'Descreva o produto, o público e o objetivo da publicação.' }
   }
 
-  // 1. Busca o DNA da Marca salvo pelo usuário no Supabase
+  const specialist = getSherpaSpecialist(sherpaId)
+
   const { data: dna } = await supabase
     .from('brand_dna')
     .select('*')
     .eq('user_id', user.id)
     .maybeSingle()
 
-  // 2. Transforma os dados da marca em texto estruturado e anexa ao pedido
   const brandContext = formatBrandDnaContext(dna)
-  const enrichedPrompt = brandContext
-    ? `${cleanBriefing}${brandContext}`
-    : cleanBriefing
+  const systemPrompt = `${specialist.publisherCopyRules}${brandContext}`
 
-  // 3. Envia para o Sherpa gerar a legenda já respeitando o tom e público da marca
-  const result = await generateSherpaReply('social-copywriter', [
-    { role: 'user', content: enrichedPrompt },
-  ])
+  const errors: string[] = []
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
 
-  if ('error' in result) return { error: result.error }
-  return { caption: result.reply }
+  if (geminiKey) {
+    const ai = new GoogleGenAI({ apiKey: geminiKey })
+    for (const modelName of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: cleanBriefing,
+          config: {
+            systemInstruction: systemPrompt,
+            temperature: 0.75,
+            maxOutputTokens: 900,
+          },
+        })
+        const caption = response.text?.trim()
+        if (caption) return { caption }
+      } catch (err) {
+        errors.push(`${modelName}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
+
+  const openRouterKey = process.env.OPENROUTER_API_KEY
+  if (openRouterKey) {
+    const candidateModels = Array.from(
+      new Set(
+        [
+          process.env.OPENROUTER_TEXT_MODEL,
+          'openai/gpt-4o-mini',
+          'openrouter/auto',
+        ].filter((m): m is string => Boolean(m))
+      )
+    )
+
+    for (const orModel of candidateModels) {
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${openRouterKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+            'X-Title': 'MultiAgentes Studio',
+          },
+          body: JSON.stringify({
+            model: orModel,
+            temperature: 0.75,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: cleanBriefing },
+            ],
+          }),
+          cache: 'no-store',
+        })
+
+        const data = await res.json()
+        if (!res.ok || data?.error) {
+          errors.push(`${orModel}: ${data?.error?.message || `HTTP ${res.status}`}`)
+          continue
+        }
+
+        const caption = data?.choices?.[0]?.message?.content?.trim()
+        if (caption) return { caption }
+      } catch (err) {
+        errors.push(`${orModel}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
+
+  return { error: errors.join(' | ') || 'Não foi possível gerar a legenda com IA.' }
 }
 
 export async function createSocialPost(formData: FormData) {
   const { supabase, user } = await getUser()
   const caption = String(formData.get('caption') ?? '').trim()
   const platform = String(formData.get('platform') ?? 'instagram')
+  const sherpaId = getSherpaSpecialist(String(formData.get('sherpa_id') ?? 'copywriter')).id
   const visualPrompt = String(formData.get('prompt_image') ?? '').trim()
   const modelId = String(formData.get('model_id') ?? 'auto').trim()
   const aspectRatio = String(formData.get('aspect_ratio') ?? '4:5').trim()
@@ -97,6 +162,7 @@ export async function createSocialPost(formData: FormData) {
     id: postId,
     user_id: user.id,
     platform,
+    sherpa_id: sherpaId,
     visual_prompt: visualPrompt || 'Editorial modern minimalist visual matching caption',
     model_id: modelId,
     aspect_ratio: aspectRatio,
@@ -174,6 +240,7 @@ export async function deleteSocialPost(postId: string) {
 export async function createAutopilotRule(formData: FormData) {
   const { supabase, user } = await getUser()
   const platform = String(formData.get('platform') ?? 'instagram')
+  const sherpaId = getSherpaSpecialist(String(formData.get('sherpa_id') ?? 'growth')).id
   const theme = String(formData.get('theme') ?? '').trim()
   const visualStyle = String(formData.get('visual_style') ?? '').trim()
   const modelId = String(formData.get('model_id') ?? 'auto').trim()
@@ -190,6 +257,7 @@ export async function createAutopilotRule(formData: FormData) {
     .insert({
       user_id: user.id,
       platform,
+      sherpa_id: sherpaId,
       theme,
       visual_style: visualStyle || null,
       model_id: modelId,

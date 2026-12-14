@@ -8,6 +8,7 @@ import {
   publishPostNow,
   updatePostCaption,
 } from '@/app/(private)/workspace/publisher/actions'
+import { getSherpaSpecialist } from '@/lib/ai/sherpas'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -30,6 +31,7 @@ import {
 export type PublisherPost = {
   id: string
   platform: 'instagram' | 'facebook'
+  sherpa_id?: string | null
   visual_prompt: string
   caption: string
   image_url: string | null
@@ -71,6 +73,7 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
   const [publishing, setPublishing] = useState(false)
   const [previewing, setPreviewing] = useState(false)
 
+  const specialist = getSherpaSpecialist(post.sherpa_id)
   const isPreviewReady = post.status === 'pending' && Boolean(post.image_url)
   const current = isPreviewReady
     ? {
@@ -186,11 +189,16 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
         <div className="space-y-3 p-4">
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="truncate">Prompt IA · {post.visual_prompt}</span>
-            {post.model_id && (
-              <Badge variant="outline" className="shrink-0 text-[10px]">
-                {post.model_id}
+            <div className="flex shrink-0 items-center gap-1">
+              <Badge variant="outline" className="border-primary/30 bg-primary/10 text-[10px] text-primary">
+                {specialist.shortLabel}
               </Badge>
-            )}
+              {post.model_id && (
+                <Badge variant="outline" className="text-[10px]">
+                  {post.model_id}
+                </Badge>
+              )}
+            </div>
           </div>
 
           {editing ? (

@@ -4,7 +4,9 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { createAutopilotRule } from '@/app/(private)/workspace/publisher/actions'
 import { ASPECT_RATIOS, STYLE_PRESETS } from '@/lib/ai/models'
+import type { SherpaSpecialist, SherpaSpecialistId } from '@/lib/ai/sherpas'
 import { ImageModelSelector } from '@/components/ai/ImageModelSelector'
+import { SherpaSelector } from './SherpaSelector'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
@@ -27,8 +29,9 @@ export function AutopilotModal({
   walletBalance?: number
 }) {
   const [pending, setPending] = useState(false)
+  const [sherpaId, setSherpaId] = useState<SherpaSpecialistId>('growth')
   const [platform, setPlatform] = useState('instagram')
-  const [modelId, setModelId] = useState('auto')
+  const [modelId, setModelId] = useState('nano-banana')
   const [aspectRatio, setAspectRatio] = useState('4:5')
   const [visualStyle, setVisualStyle] = useState('')
   const [startHour, setStartHour] = useState('8')
@@ -44,17 +47,25 @@ export function AutopilotModal({
     return Math.max(1, count)
   }, [startHour, endHour, intervalHours])
 
+  function handleSherpaSelect(specialist: SherpaSpecialist) {
+    setSherpaId(specialist.id)
+    setModelId(specialist.recommendedModelId)
+    setVisualStyle(specialist.defaultVisualDirection)
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setPending(true)
-    const result = await createAutopilotRule(new FormData(event.currentTarget))
+    const formData = new FormData(event.currentTarget)
+    formData.set('sherpa_id', sherpaId)
+    const result = await createAutopilotRule(formData)
     setPending(false)
     if (result.error) {
       toast.error('Atenção no Piloto Automático', { description: result.error })
       return
     }
     toast.success('Piloto Automático ativado!', {
-      description: 'Os próximos horários já foram gerados com IA e entraram na fila.',
+      description: 'Os próximos horários já foram gerados pelo Sherpa escolhido e entraram na fila.',
     })
     onOpenChange(false)
   }
@@ -68,11 +79,18 @@ export function AutopilotModal({
           </div>
           <DialogTitle className="text-xl">Configurar Piloto Automático</DialogTitle>
           <DialogDescription>
-            Escolha o motor visual, a proporção e o tema. A IA cria e abastece sua fila todos os dias automaticamente.
+            Escolha o Sherpa especialista, o motor visual e o tema. A IA abastece sua fila todos os dias automaticamente.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          <SherpaSelector
+            value={sherpaId}
+            onSelect={handleSherpaSelect}
+            label="Sherpa Responsável pela Esteira"
+          />
+          <input type="hidden" name="sherpa_id" value={sherpaId} />
+
           <ImageModelSelector
             value={modelId}
             onChange={setModelId}
@@ -156,7 +174,7 @@ export function AutopilotModal({
               name="theme"
               required
               rows={3}
-              placeholder="Ex.: Dicas práticas de inteligência artificial, produtividade e automação para empreendedores"
+              placeholder="Ex.: Achadinhos de tecnologia e casa inteligente com melhor custo-benefício"
             />
           </div>
 

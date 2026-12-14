@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { GoogleGenAI } from '@google/genai'
 import { formatBrandDnaContext, type BrandDna } from '@/lib/brand/dna'
+import { getSherpaSpecialist, type SherpaSpecialist } from '@/lib/ai/sherpas'
 
 export type AutopilotRule = {
   id: string
   user_id: string
   platform: 'instagram' | 'facebook'
+  sherpa_id?: string | null
   theme: string
   visual_style: string | null
   model_id: string
@@ -96,20 +98,24 @@ async function generateBatchPosts(
   theme: string,
   visualStyle: string | null,
   count: number,
+  specialist: SherpaSpecialist,
   brandDna?: Partial<BrandDna> | null
 ): Promise<GeneratedPostItem[]> {
   const styleHint =
     visualStyle?.trim() ||
     brandDna?.visual_direction?.trim() ||
-    'Minimalist 3D futuristic dark glass aesthetic, clean editorial lighting, 4k'
+    specialist.defaultVisualDirection
 
   const brandContext = formatBrandDnaContext(brandDna)
 
-  const prompt = `Crie exatamente ${count} ideias distintas e complementares de posts para Instagram/Facebook sobre o tema: "${theme}".${brandContext}
+  const prompt = `${specialist.publisherCopyRules}
+
+Crie exatamente ${count} ideias distintas e complementares de posts para Instagram/Facebook sobre o tema: "${theme}".${brandContext}
+
 Responda APENAS com um array JSON válido (sem markdown, sem texto antes ou depois) neste formato exato:
 [
   {
-    "caption": "legenda persuasiva em português seguindo rigorosamente o tom de voz, público e restrições do DNA da Marca (se informado), com gancho forte, conteúdo prático e 3 hashtags",
+    "caption": "legenda persuasiva em português seguindo rigorosamente as regras do ${specialist.name} e o DNA da Marca (se informado)",
     "visual_prompt": "detailed visual prompt in English in the style: ${styleHint}"
   }
 ]`
@@ -209,6 +215,8 @@ export async function generateQueueForRule(
     return { created: 0, dateStr }
   }
 
+  const specialist = getSherpaSpecialist(rule.sherpa_id)
+
   // Carrega o DNA da Marca do usuário para orientar legendas e direção visual do Piloto Automático
   const { data: brandDna } = await supabase
     .from('brand_dna')
@@ -220,6 +228,7 @@ export async function generateQueueForRule(
     rule.theme,
     rule.visual_style,
     slots.length,
+    specialist,
     brandDna as Partial<BrandDna> | null
   )
   if (!generated.length) {
@@ -231,9 +240,10 @@ export async function generateQueueForRule(
     return {
       user_id: rule.user_id,
       platform: rule.platform,
+      sherpa_id: specialist.id,
       visual_prompt: item.visual_prompt,
       caption: item.caption,
-      model_id: rule.model_id || 'auto',
+      model_id: rule.model_id || specialist.recommendedModelId,
       aspect_ratio: rule.aspect_ratio || '4:5',
       scheduled_for: new Date(scheduledFor).toISOString(),
       status: 'pending',
