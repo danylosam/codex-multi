@@ -1,11 +1,12 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { PostScheduleModal } from './PostScheduleModal'
 import { AutopilotModal } from './AutopilotModal'
-import { Bot, Camera, Coins, Plus, Settings2 } from 'lucide-react'
+import { Bot, Camera, Coins, Dna, Plus, Settings2 } from 'lucide-react'
 
 export function PublisherHeader({
   instagramConnected,
@@ -79,6 +80,10 @@ export function PublisherHeader({
               Configurar integração
             </Button>
           )}
+          <Link href="/workspace/marca" className={buttonVariants({ variant: 'outline' })}>
+            <Dna className="mr-1.5 size-4 text-primary" />
+            DNA da Marca
+          </Link>
           <Button variant="outline" onClick={() => setAutopilotOpen(true)}>
             <Bot data-icon="inline-start" />
             Piloto Automático

@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { LibraryBig, LogOut, Sparkles } from 'lucide-react'
+import { Dna, LibraryBig, LogOut, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { WorkspaceNav } from '@/components/missions/WorkspaceNav'
@@ -23,9 +23,14 @@ export default async function WorkspaceLayout({ children }: { children: React.Re
 
         <WorkspaceNav />
         <Separator className="my-5 w-9" />
-        <Button render={<Link href="/workspace" />} variant="ghost" size="icon" aria-label="Playbooks" title="Playbooks" className="size-11 rounded-xl text-muted-foreground">
-          <LibraryBig data-icon="inline-start" />
-        </Button>
+        <div className="flex flex-col items-center gap-2">
+          <Button render={<Link href="/workspace/marca" />} variant="ghost" size="icon" aria-label="DNA da Marca" title="Cofre de DNA da Marca" className="size-11 rounded-xl text-primary hover:bg-primary/10">
+            <Dna data-icon="inline-start" />
+          </Button>
+          <Button render={<Link href="/workspace" />} variant="ghost" size="icon" aria-label="Playbooks" title="Playbooks" className="size-11 rounded-xl text-muted-foreground">
+            <LibraryBig data-icon="inline-start" />
+          </Button>
+        </div>
 
         <div className="mt-auto flex flex-col items-center gap-3">
           <ThemeToggle />
