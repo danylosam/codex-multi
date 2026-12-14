@@ -66,27 +66,41 @@ export async function extractBrandDnaWithSherpa(rawSource: string) {
       return { error: 'OPENROUTER_API_KEY não configurada no servidor.' }
     }
 
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${openRouterKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
-        'X-Title': 'MultiAgentes Studio',
-      },
-      body: JSON.stringify({
-        model: process.env.OPENROUTER_TEXT_MODEL || 'google/gemini-2.5-flash',
-        response_format: { type: 'json_object' },
-        temperature: 0.4,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Você é um estrategista sênior de branding e marketing digital. Responda EXCLUSIVAMENTE com um objeto JSON válido contendo as chaves solicitadas, sem markdown e sem texto adicional.',
-          },
-          {
-            role: 'user',
-            content: `Analise a descrição abaixo de um negócio/perfil e extraia o DNA da Marca em JSON válido com exatamente estas 8 chaves:
+    const candidateModels = Array.from(
+      new Set(
+        [
+          process.env.OPENROUTER_TEXT_MODEL,
+          process.env.OPENROUTER_MODEL,
+          'openai/gpt-4o-mini',
+          'openrouter/auto',
+        ].filter(Boolean) as string[]
+      )
+    )
+
+    let data: any = null
+    let lastError = ''
+
+    for (const candidateModel of candidateModels) {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openRouterKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+          'X-Title': 'MultiAgentes Studio',
+        },
+        body: JSON.stringify({
+          model: candidateModel,
+          temperature: 0.4,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Você é um estrategista sênior de branding e marketing digital. Responda EXCLUSIVAMENTE com um objeto JSON válido contendo as 8 chaves solicitadas, sem markdown e sem texto adicional.',
+            },
+            {
+              role: 'user',
+              content: `Analise a descrição abaixo de um negócio/perfil e extraia o DNA da Marca em JSON válido com exatamente estas 8 chaves:
 {
   "brand_name": "Nome da marca ou @perfil",
   "niche": "Nicho e subnicho de atuação",
@@ -102,15 +116,22 @@ Texto base do cliente:
 """
 ${cleanSource}
 """`,
-          },
-        ],
-      }),
-      cache: 'no-store',
-    })
+            },
+          ],
+        }),
+        cache: 'no-store',
+      })
 
-    const data = await res.json()
-    if (!res.ok) {
-      return { error: data?.error?.message || `Falha na API de IA (${res.status})` }
+      const json = await res.json()
+      if (res.ok && !json?.error) {
+        data = json
+        break
+      }
+      lastError = json?.error?.message || `Falha na API de IA (${res.status})`
+    }
+
+    if (!data) {
+      return { error: lastError || 'Nenhum modelo de IA respondeu na OpenRouter.' }
     }
 
     const content: string = data?.choices?.[0]?.message?.content ?? ''
