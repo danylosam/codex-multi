@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
-import { generateSherpaReply } from '@/lib/ai/sherpa-service'
 import type { BrandDna } from '@/lib/brand/dna'
 
 async function getUser() {
@@ -56,45 +55,80 @@ export async function extractBrandDnaWithSherpa(rawSource: string) {
     await getUser()
     const cleanSource = rawSource.trim().slice(0, 4000)
     if (cleanSource.length < 20) {
-      return { error: 'Cole a bio do Instagram, descrição do site ou um resumo do seu negócio (mínimo 20 caracteres).' }
+      return {
+        error:
+          'Cole a bio do Instagram, descrição do site ou um resumo do seu negócio (mínimo 20 caracteres).',
+      }
     }
 
-    const prompt = `Analise a descrição abaixo de um negócio/perfil e extraia o DNA da Marca em JSON válido (sem markdown, sem blocos \`\`\`, apenas o objeto JSON puro) com exatamente estas chaves em português:
+    const openRouterKey = process.env.OPENROUTER_API_KEY
+    if (!openRouterKey) {
+      return { error: 'OPENROUTER_API_KEY não configurada no servidor.' }
+    }
+
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${openRouterKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+        'X-Title': 'MultiAgentes Studio',
+      },
+      body: JSON.stringify({
+        model: process.env.OPENROUTER_TEXT_MODEL || 'google/gemini-2.5-flash',
+        response_format: { type: 'json_object' },
+        temperature: 0.4,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Você é um estrategista sênior de branding e marketing digital. Responda EXCLUSIVAMENTE com um objeto JSON válido contendo as chaves solicitadas, sem markdown e sem texto adicional.',
+          },
+          {
+            role: 'user',
+            content: `Analise a descrição abaixo de um negócio/perfil e extraia o DNA da Marca em JSON válido com exatamente estas 8 chaves:
 {
   "brand_name": "Nome da marca ou @perfil",
   "niche": "Nicho e subnicho de atuação",
-  "offer_summary": "O que vende, principais produtos/serviços, ticket/posicionamento e diferenciais",
+  "offer_summary": "O que vende, principais produtos/serviços e diferenciais competitivos",
   "target_audience": "Quem é o cliente ideal (perfil demográfico e comportamental)",
   "pain_points": "Principais dores, objeções e desejos desse público",
-  "tone_of_voice": "Tom de voz recomendado (ex: direto, didático, provocativo, acolhedor, técnico)",
-  "visual_direction": "Direção estética, cores e estilo de imagem recomendados em inglês/português para geração visual",
+  "tone_of_voice": "Tom de voz recomendado para legendas e comunicação",
+  "visual_direction": "Direção estética, paleta de cores e estilo visual recomendados para imagens",
   "forbidden_words": "Clichês ou termos que essa marca deve evitar"
 }
 
 Texto base do cliente:
 """
 ${cleanSource}
-"""`
+"""`,
+          },
+        ],
+      }),
+      cache: 'no-store',
+    })
 
-    const result = await generateSherpaReply('social-copywriter', [{ role: 'user', content: prompt }])
-    if ('error' in result) {
-      return { error: result.error }
+    const data = await res.json()
+    if (!res.ok) {
+      return { error: data?.error?.message || `Falha na API de IA (${res.status})` }
     }
 
-    const rawJson = result.reply
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/```$/i, '')
-      .trim()
+    const content: string = data?.choices?.[0]?.message?.content ?? ''
+    const firstBrace = content.indexOf('{')
+    const lastBrace = content.lastIndexOf('}')
 
-    const parsed = JSON.parse(rawJson) as Partial<BrandDna>
+    if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+      return { error: 'A IA não retornou uma estrutura válida. Tente novamente.' }
+    }
+
+    const parsed = JSON.parse(content.slice(firstBrace, lastBrace + 1)) as Partial<BrandDna>
     return { dna: parsed }
   } catch (err) {
     return {
       error:
         err instanceof Error
-          ? `Não foi possível interpretar o resumo: ${err.message}`
-          : 'Falha ao extrair DNA da Marca com o Sherpa.',
+          ? `Não foi possível extrair o DNA: ${err.message}`
+          : 'Falha ao extrair DNA da Marca.',
     }
   }
 }
