@@ -2,6 +2,8 @@ import 'server-only'
 
 import { createClient as createAdminSupabase } from '@supabase/supabase-js'
 import { resolveAspectHint, resolveImageModel } from '@/lib/ai/models'
+import { buildAntiHallucinationVisualPrompt } from '@/lib/ai/art-director'
+import type { BrandDna } from '@/lib/brand/dna'
 
 const apiVersion = process.env.META_GRAPH_API_VERSION || 'v25.0'
 const graphBase = `https://graph.facebook.com/${apiVersion}`
@@ -12,6 +14,7 @@ type QueuePost = {
   id: string
   user_id: string
   platform: 'instagram' | 'facebook'
+  sherpa_id?: string | null
   visual_prompt: string
   caption: string
   image_url: string | null
@@ -57,36 +60,52 @@ async function graphRequest(path: string, token: string, init?: RequestInit): Pr
   return payload
 }
 
-async function generateAndStoreImage(post: QueuePost): Promise<string> {
+async function generateAndStoreImage(
+  post: QueuePost,
+  options?: { editInstruction?: string; referenceImageUrl?: string | null }
+): Promise<string> {
   const openRouterKey = process.env.OPENROUTER_API_KEY
   if (!openRouterKey) {
     throw new Error('OPENROUTER_API_KEY não configurada para geração automática de arte.')
   }
 
   const admin = getAdminClient()
-  const model = resolveImageModel(post.model_id, post.visual_prompt)
+  const isIterativeEdit = Boolean(options?.editInstruction?.trim() && options?.referenceImageUrl)
+  // Edição por comando funciona melhor nos modelos multimodais Gemini Image
+  const effectiveModelId =
+    isIterativeEdit && post.model_id === 'flux-pro' ? 'gpt-image' : post.model_id
+  const model = resolveImageModel(effectiveModelId, post.visual_prompt)
   const aspectHint = resolveAspectHint(post.aspect_ratio)
 
-  // Busca a direção visual salva no Cofre de DNA da Marca do usuário
   const { data: brandDna } = await admin
     .from('brand_dna')
-    .select('visual_direction')
+    .select('*')
     .eq('user_id', post.user_id)
     .maybeSingle()
 
-  const visualStyleHint = brandDna?.visual_direction
-    ? ` Brand visual style: ${brandDna.visual_direction}.`
-    : ''
-
-  const prompt = `${post.visual_prompt}.${visualStyleHint} ${aspectHint}. High quality, clean composition, no garbled text.`
+  let prompt = ''
+  if (isIterativeEdit) {
+    prompt = `Edit the provided reference image following this exact user instruction: "${options!.editInstruction!.trim()}". Keep the main subject, composition quality, and lighting coherent unless explicitly asked to change them. ${aspectHint}. Photorealistic, clean commercial quality, no garbled text.`
+  } else {
+    const engineeredPrompt = await buildAntiHallucinationVisualPrompt({
+      rawPrompt: post.visual_prompt,
+      caption: post.caption,
+      sherpaId: post.sherpa_id,
+      modelId: model.id,
+      brandDna: brandDna as Partial<BrandDna> | null,
+    })
+    prompt = `${engineeredPrompt} (${aspectHint}).`
+  }
 
   const { data: chargeResult, error: chargeError } = await admin.rpc('consume_user_credits', {
     p_user_id: post.user_id,
     p_amount: model.credits,
-    p_action_type: 'image_generation',
+    p_action_type: isIterativeEdit ? 'image_edit' : 'image_generation',
     p_model_id: model.id,
     p_reference_id: post.id,
-    p_description: `Geração de arte (${model.name}) para publicação`,
+    p_description: isIterativeEdit
+      ? `Refinamento visual por comando (${model.name})`
+      : `Geração de arte (${model.name}) para publicação`,
   })
 
   if (chargeError) {
@@ -101,11 +120,21 @@ async function generateAndStoreImage(post: QueuePost): Promise<string> {
   }
 
   try {
-    const candidateModels = Array.from(new Set([model.openRouterId, 'google/gemini-2.5-flash-image']))
+    const candidateModels = isIterativeEdit
+      ? ['google/gemini-3-pro-image-preview', 'google/gemini-2.5-flash-image']
+      : Array.from(new Set([model.openRouterId, 'google/gemini-2.5-flash-image']))
+
     let data: any = null
     let lastError = ''
 
     for (const candidateModel of candidateModels) {
+      const userContent = isIterativeEdit
+        ? [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: options!.referenceImageUrl! } },
+          ]
+        : prompt
+
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -116,7 +145,7 @@ async function generateAndStoreImage(post: QueuePost): Promise<string> {
         },
         body: JSON.stringify({
           model: candidateModel,
-          messages: [{ role: 'user', content: prompt }],
+          messages: [{ role: 'user', content: userContent }],
           modalities: ['image', 'text'],
         }),
         cache: 'no-store',
@@ -181,7 +210,11 @@ async function generateAndStoreImage(post: QueuePost): Promise<string> {
   }
 }
 
-export async function pregeneratePostImage(postId: string, forceRegenerate = false) {
+export async function pregeneratePostImage(
+  postId: string,
+  forceRegenerate = false,
+  editInstruction?: string
+) {
   const admin = getAdminClient()
 
   const { data: post, error } = await admin
@@ -196,16 +229,27 @@ export async function pregeneratePostImage(postId: string, forceRegenerate = fal
   }
 
   const queuePost = post as QueuePost
-  if (queuePost.image_url && !forceRegenerate) {
+  const cleanEdit = editInstruction?.trim()
+
+  if (queuePost.image_url && !forceRegenerate && !cleanEdit) {
     return { id: postId, imageUrl: queuePost.image_url, alreadyGenerated: true }
   }
 
   try {
-    const imageUrl = await generateAndStoreImage(queuePost)
+    const imageUrl = await generateAndStoreImage(queuePost, {
+      editInstruction: cleanEdit,
+      referenceImageUrl: cleanEdit ? queuePost.image_url : null,
+    })
+
+    const nextVisualPrompt = cleanEdit
+      ? `${queuePost.visual_prompt} | Ajuste: ${cleanEdit}`.slice(0, 1000)
+      : queuePost.visual_prompt
+
     await admin
       .from('social_posts_queue')
       .update({
         image_url: imageUrl,
+        visual_prompt: nextVisualPrompt,
         status: 'pending',
         error_message: null,
       })

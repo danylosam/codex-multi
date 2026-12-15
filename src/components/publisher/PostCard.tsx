@@ -12,6 +12,7 @@ import { getSherpaSpecialist } from '@/lib/ai/sherpas'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import {
   CheckCircle2,
@@ -25,6 +26,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Wand2,
   XCircle,
 } from 'lucide-react'
 
@@ -69,6 +71,8 @@ const statusMap = {
 export function PostCard({ post, history = false }: { post: PublisherPost; history?: boolean }) {
   const [editing, setEditing] = useState(false)
   const [caption, setCaption] = useState(post.caption)
+  const [visualChatOpen, setVisualChatOpen] = useState(false)
+  const [visualCommand, setVisualCommand] = useState('')
   const [busy, setBusy] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [previewing, setPreviewing] = useState(false)
@@ -93,15 +97,25 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
     toast.success('Legenda atualizada.')
   }
 
-  async function handleGeneratePreview(forceRegenerate = false) {
+  async function handleGeneratePreview(forceRegenerate = false, editInstruction?: string) {
     setPreviewing(true)
     setBusy(true)
-    toast.info(forceRegenerate ? 'Gerando nova variação de arte…' : 'Gerando prévia visual com IA…')
-    const res = await generatePostPreview(post.id, forceRegenerate)
+    toast.info(
+      editInstruction
+        ? 'Aplicando seu comando na imagem…'
+        : forceRegenerate
+          ? 'Gerando nova variação de arte…'
+          : 'Gerando prévia visual anti-alucinação…'
+    )
+    const res = await generatePostPreview(post.id, forceRegenerate, editInstruction)
     setPreviewing(false)
     setBusy(false)
-    if (res.error) return toast.error('Não foi possível gerar a prévia', { description: res.error })
-    toast.success('Prévia pronta! Revise a arte e a legenda antes da publicação.')
+    if (res.error) return toast.error('Não foi possível atualizar a imagem', { description: res.error })
+    if (editInstruction) {
+      setVisualCommand('')
+      setVisualChatOpen(false)
+    }
+    toast.success('Arte atualizada com sucesso!')
   }
 
   async function handlePublishNow() {
@@ -178,7 +192,7 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
                   post.status === 'processing' || publishing || previewing ? 'animate-spin' : ''
                 }`}
               />
-              {previewing ? 'Gerando prévia…' : publishing ? 'Publicando agora…' : current.label}
+              {previewing ? 'Refinando arte…' : publishing ? 'Publicando agora…' : current.label}
             </Badge>
             <Badge variant="secondary" className="capitalize">
               {post.platform}
@@ -200,6 +214,36 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
               )}
             </div>
           </div>
+
+          {visualChatOpen && !history && (
+            <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/[0.04] p-2.5">
+              <p className="text-[11px] font-medium text-primary">
+                Comando de ajuste visual (edita a imagem atual):
+              </p>
+              <div className="flex gap-1.5">
+                <Input
+                  value={visualCommand}
+                  onChange={(e) => setVisualCommand(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && visualCommand.trim()) {
+                      e.preventDefault()
+                      handleGeneratePreview(true, visualCommand)
+                    }
+                  }}
+                  placeholder="Ex.: remova o texto, fundo mais claro..."
+                  className="h-8 text-xs"
+                />
+                <Button
+                  size="sm"
+                  className="h-8 px-2.5 text-xs"
+                  disabled={busy || !visualCommand.trim()}
+                  onClick={() => handleGeneratePreview(true, visualCommand)}
+                >
+                  {previewing ? <LoaderCircle className="size-3.5 animate-spin" /> : 'Aplicar'}
+                </Button>
+              </div>
+            </div>
+          )}
 
           {editing ? (
             <div className="space-y-2">
@@ -242,15 +286,26 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
           </span>
           <div className="flex items-center gap-1">
             {post.image_url && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                onClick={() => handleGeneratePreview(true)}
-                disabled={busy}
-                title="Regerar arte com IA"
-              >
-                <RefreshCw className={`size-3.5 ${previewing ? 'animate-spin' : ''}`} />
-              </Button>
+              <>
+                <Button
+                  size="icon-sm"
+                  variant={visualChatOpen ? 'secondary' : 'ghost'}
+                  onClick={() => setVisualChatOpen((v) => !v)}
+                  disabled={busy}
+                  title="Ajustar imagem por comando (tipo ChatGPT)"
+                >
+                  <Wand2 className="size-3.5 text-primary" />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => handleGeneratePreview(true)}
+                  disabled={busy}
+                  title="Gerar nova arte do zero"
+                >
+                  <RefreshCw className={`size-3.5 ${previewing ? 'animate-spin' : ''}`} />
+                </Button>
+              </>
             )}
             <Button
               size="icon-sm"

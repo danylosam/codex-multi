@@ -19,11 +19,15 @@ async function getUser() {
   return { supabase, user }
 }
 
-export async function generateSocialCaption(briefing: string, sherpaId?: string) {
+export async function generateSocialCaption(
+  briefing: string,
+  sherpaId?: string,
+  currentState?: { currentCaption?: string; currentVisualPrompt?: string }
+) {
   const { supabase, user } = await getUser()
   const cleanBriefing = briefing.trim().slice(0, 2500)
-  if (cleanBriefing.length < 12) {
-    return { error: 'Descreva o produto, o público e o objetivo da publicação.' }
+  if (cleanBriefing.length < 6) {
+    return { error: 'Digite o que você deseja criar ou ajustar (ex.: "post de oferta do fone X" ou "deixe mais curto").' }
   }
 
   const specialist = getSherpaSpecialist(sherpaId)
@@ -35,7 +39,50 @@ export async function generateSocialCaption(briefing: string, sherpaId?: string)
     .maybeSingle()
 
   const brandContext = formatBrandDnaContext(dna)
-  const systemPrompt = `${specialist.publisherCopyRules}${brandContext}`
+  const isRefinement = Boolean(currentState?.currentCaption?.trim() || currentState?.currentVisualPrompt?.trim())
+
+  const systemPrompt = `${specialist.publisherCopyRules}${brandContext}
+
+DIREÇÃO DE ARTE VISUAL DO ESPECIALISTA: ${specialist.defaultVisualDirection}.
+REGRAS PARA O PROMPT VISUAL:
+- Crie um prompt visual fotográfico/publicitário detalhado em INGLÊS que represente exatamente o produto ou cena descrita pelo usuário, sem alucinações e sem textos borrados ("strictly no garbled text, no watermarks").
+
+FORMATO DE RESPOSTA OBRIGATÓRIO:
+Responda EXCLUSIVAMENTE com um JSON válido (sem markdown) contendo 2 chaves:
+{
+  "caption": "legenda final em português pronta para publicar",
+  "visual_prompt": "detailed anti-hallucination visual prompt in English matching the post"
+}`
+
+  const userPrompt = isRefinement
+    ? `ESTADO ATUAL DO POST:
+Legenda atual: """${currentState?.currentCaption ?? ''}"""
+Prompt visual atual: """${currentState?.currentVisualPrompt ?? ''}"""
+
+COMANDO DE REFINAMENTO DO USUÁRIO:
+"${cleanBriefing}"
+
+Aplique exatamente o ajuste pedido pelo usuário mantendo o que já estava bom. Devolva o JSON atualizado com "caption" e "visual_prompt".`
+    : `BRIEFING DO USUÁRIO:
+"${cleanBriefing}"
+
+Crie a legenda e o prompt visual perfeito para este post. Devolva o JSON com "caption" e "visual_prompt".`
+
+  const parsePair = (raw: string) => {
+    const cleaned = raw.replace(/```json|```/gi, '').trim()
+    const s = cleaned.indexOf('{')
+    const e = cleaned.lastIndexOf('}')
+    if (s !== -1 && e > s) {
+      const obj = JSON.parse(cleaned.slice(s, e + 1)) as { caption?: string; visual_prompt?: string }
+      if (obj.caption?.trim()) {
+        return {
+          caption: obj.caption.trim(),
+          visualPrompt: obj.visual_prompt?.trim() || '',
+        }
+      }
+    }
+    return { caption: cleaned, visualPrompt: '' }
+  }
 
   const errors: string[] = []
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
@@ -46,15 +93,17 @@ export async function generateSocialCaption(briefing: string, sherpaId?: string)
       try {
         const response = await ai.models.generateContent({
           model: modelName,
-          contents: cleanBriefing,
+          contents: userPrompt,
           config: {
             systemInstruction: systemPrompt,
-            temperature: 0.75,
-            maxOutputTokens: 900,
+            responseMimeType: 'application/json',
+            temperature: 0.7,
+            maxOutputTokens: 1100,
           },
         })
-        const caption = response.text?.trim()
-        if (caption) return { caption }
+        if (response.text?.trim()) {
+          return parsePair(response.text)
+        }
       } catch (err) {
         errors.push(`${modelName}: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -85,10 +134,10 @@ export async function generateSocialCaption(briefing: string, sherpaId?: string)
           },
           body: JSON.stringify({
             model: orModel,
-            temperature: 0.75,
+            temperature: 0.7,
             messages: [
               { role: 'system', content: systemPrompt },
-              { role: 'user', content: cleanBriefing },
+              { role: 'user', content: userPrompt },
             ],
           }),
           cache: 'no-store',
@@ -100,8 +149,8 @@ export async function generateSocialCaption(briefing: string, sherpaId?: string)
           continue
         }
 
-        const caption = data?.choices?.[0]?.message?.content?.trim()
-        if (caption) return { caption }
+        const raw = data?.choices?.[0]?.message?.content?.trim()
+        if (raw) return parsePair(raw)
       } catch (err) {
         errors.push(`${orModel}: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -319,7 +368,11 @@ export async function deleteAutopilotRule(ruleId: string) {
   return { success: true }
 }
 
-export async function generatePostPreview(postId: string, forceRegenerate = false) {
+export async function generatePostPreview(
+  postId: string,
+  forceRegenerate = false,
+  editInstruction?: string
+) {
   const { supabase, user } = await getUser()
   const { data: post } = await supabase
     .from('social_posts_queue')
@@ -332,7 +385,7 @@ export async function generatePostPreview(postId: string, forceRegenerate = fals
     return { error: 'Publicação não encontrada.' }
   }
 
-  const result = await pregeneratePostImage(postId, forceRegenerate)
+  const result = await pregeneratePostImage(postId, forceRegenerate, editInstruction)
   revalidatePath('/workspace/publisher')
 
   if ('error' in result && result.error) {
