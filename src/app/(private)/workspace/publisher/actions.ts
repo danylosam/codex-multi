@@ -170,6 +170,7 @@ export async function createSocialPost(formData: FormData) {
   const aspectRatio = String(formData.get('aspect_ratio') ?? '4:5').trim()
   const scheduledInput = String(formData.get('scheduled_at') ?? '').trim()
   const scheduleRequired = formData.get('schedule_required') === 'true'
+  const imageMode = String(formData.get('image_mode') ?? 'reference').trim()
   const file = formData.get('image')
 
   if (!caption) return { error: 'Escreva uma legenda antes de continuar.' }
@@ -194,17 +195,29 @@ export async function createSocialPost(formData: FormData) {
 
   const postId = crypto.randomUUID()
   let imageUrl: string | null = null
+  let referenceImageUrl: string | null = null
 
   if (hasFile) {
     if (!allowedTypes.has(file.type) || file.size > maxImageSize) {
       return { error: 'Use JPG, PNG ou WebP com até 10 MB.' }
     }
     const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg'
-    const path = `${postId}.${extension}`
-    const { error: uploadError } = await supabase.storage.from(bucket).upload(path, file, { contentType: file.type, upsert: true })
+    const path =
+      imageMode === 'reference'
+        ? `references/${user.id}/${postId}.${extension}`
+        : `${postId}.${extension}`
+
+    const { error: uploadError } = await supabase.storage
+      .from(bucket)
+      .upload(path, file, { contentType: file.type, upsert: true })
     if (uploadError) return { error: `Falha ao armazenar a imagem: ${uploadError.message}` }
+
     const { data: publicUrl } = supabase.storage.from(bucket).getPublicUrl(path)
-    imageUrl = publicUrl.publicUrl
+    if (imageMode === 'reference') {
+      referenceImageUrl = publicUrl.publicUrl
+    } else {
+      imageUrl = publicUrl.publicUrl
+    }
   }
 
   const { error: insertError } = await supabase.from('social_posts_queue').insert({
@@ -212,17 +225,21 @@ export async function createSocialPost(formData: FormData) {
     user_id: user.id,
     platform,
     sherpa_id: sherpaId,
-    visual_prompt: visualPrompt || 'Editorial modern minimalist visual matching caption',
+    visual_prompt:
+      visualPrompt ||
+      (referenceImageUrl
+        ? 'Commercial product studio showcase with clean modern lighting and natural shadows'
+        : 'Editorial modern minimalist visual matching caption'),
     model_id: modelId,
     aspect_ratio: aspectRatio,
     caption,
     image_url: imageUrl,
+    reference_image_url: referenceImageUrl,
     scheduled_for: scheduledFor,
     status: 'pending',
   })
 
   if (insertError) {
-    if (imageUrl) await supabase.storage.from(bucket).remove([`${postId}.png`, `${postId}.jpg`, `${postId}.webp`])
     return { error: `Falha ao salvar o post na fila: ${insertError.message}` }
   }
 

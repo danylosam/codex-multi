@@ -20,6 +20,7 @@ import {
   Eye,
   ImageIcon,
   LoaderCircle,
+  PackageCheck,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -37,6 +38,7 @@ export type PublisherPost = {
   visual_prompt: string
   caption: string
   image_url: string | null
+  reference_image_url?: string | null
   model_id?: string | null
   aspect_ratio?: string | null
   scheduled_for: string
@@ -105,7 +107,9 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
         ? 'Aplicando seu comando na imagem…'
         : forceRegenerate
           ? 'Gerando nova variação de arte…'
-          : 'Gerando prévia visual anti-alucinação…'
+          : post.reference_image_url
+            ? 'Ambientando produto real em cenário de estúdio…'
+            : 'Gerando prévia visual anti-alucinação…'
     )
     const res = await generatePostPreview(post.id, forceRegenerate, editInstruction)
     setPreviewing(false)
@@ -158,8 +162,16 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
             </a>
           ) : (
             <div className="flex flex-col items-center gap-2.5 px-4 text-center text-xs text-muted-foreground">
-              <ImageIcon className="size-6 opacity-60" />
-              <span>Prévia gerada 30 min antes ou sob demanda</span>
+              {post.reference_image_url ? (
+                <PackageCheck className="size-6 text-primary" />
+              ) : (
+                <ImageIcon className="size-6 opacity-60" />
+              )}
+              <span>
+                {post.reference_image_url
+                  ? 'Foto real do produto anexada · Pronto para ambientar'
+                  : 'Prévia gerada 30 min antes ou sob demanda'}
+              </span>
               {!history && (
                 <Button
                   type="button"
@@ -177,7 +189,7 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
                   ) : (
                     <>
                       <Sparkles className="mr-1.5 size-3.5 text-primary" />
-                      Gerar prévia agora
+                      {post.reference_image_url ? 'Ambientar produto agora' : 'Gerar prévia agora'}
                     </>
                   )}
                 </Button>
@@ -194,9 +206,17 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
               />
               {previewing ? 'Refinando arte…' : publishing ? 'Publicando agora…' : current.label}
             </Badge>
-            <Badge variant="secondary" className="capitalize">
-              {post.platform}
-            </Badge>
+            <div className="flex items-center gap-1">
+              {post.reference_image_url && (
+                <Badge variant="secondary" className="gap-1 text-[10px]">
+                  <PackageCheck className="size-3 text-primary" />
+                  Produto Real
+                </Badge>
+              )}
+              <Badge variant="secondary" className="capitalize">
+                {post.platform}
+              </Badge>
+            </div>
           </div>
         </div>
 
@@ -301,7 +321,7 @@ export function PostCard({ post, history = false }: { post: PublisherPost; histo
                   variant="ghost"
                   onClick={() => handleGeneratePreview(true)}
                   disabled={busy}
-                  title="Gerar nova arte do zero"
+                  title="Gerar nova variação"
                 >
                   <RefreshCw className={`size-3.5 ${previewing ? 'animate-spin' : ''}`} />
                 </Button>

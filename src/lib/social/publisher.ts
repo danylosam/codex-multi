@@ -18,6 +18,7 @@ type QueuePost = {
   visual_prompt: string
   caption: string
   image_url: string | null
+  reference_image_url?: string | null
   model_id: string | null
   aspect_ratio: string | null
   scheduled_for: string
@@ -71,9 +72,13 @@ async function generateAndStoreImage(
 
   const admin = getAdminClient()
   const isIterativeEdit = Boolean(options?.editInstruction?.trim() && options?.referenceImageUrl)
-  // Edição por comando funciona melhor nos modelos multimodais Gemini Image
+  const productReferenceUrl = !isIterativeEdit ? post.reference_image_url?.trim() || null : null
+  const activeReferenceUrl = isIterativeEdit ? options!.referenceImageUrl! : productReferenceUrl
+  const usesMultimodalReference = Boolean(activeReferenceUrl)
+
+  // Motores multimodais Gemini Image suportam referência visual real e edição por instrução
   const effectiveModelId =
-    isIterativeEdit && post.model_id === 'flux-pro' ? 'gpt-image' : post.model_id
+    usesMultimodalReference && post.model_id === 'flux-pro' ? 'gpt-image' : post.model_id
   const model = resolveImageModel(effectiveModelId, post.visual_prompt)
   const aspectHint = resolveAspectHint(post.aspect_ratio)
 
@@ -86,6 +91,15 @@ async function generateAndStoreImage(
   let prompt = ''
   if (isIterativeEdit) {
     prompt = `Edit the provided reference image following this exact user instruction: "${options!.editInstruction!.trim()}". Keep the main subject, composition quality, and lighting coherent unless explicitly asked to change them. ${aspectHint}. Photorealistic, clean commercial quality, no garbled text.`
+  } else if (productReferenceUrl) {
+    const engineeredScene = await buildAntiHallucinationVisualPrompt({
+      rawPrompt: post.visual_prompt,
+      caption: post.caption,
+      sherpaId: post.sherpa_id,
+      modelId: model.id,
+      brandDna: brandDna as Partial<BrandDna> | null,
+    })
+    prompt = `Using the exact physical product shown in the reference image, preserve its shape, proportions, colors, packaging details, and branding faithfully without distorting or inventing labels. Place this exact product naturally into the following commercial scene: ${engineeredScene} (${aspectHint}). Studio product photography, realistic contact shadows, clean composition, no garbled text.`
   } else {
     const engineeredPrompt = await buildAntiHallucinationVisualPrompt({
       rawPrompt: post.visual_prompt,
@@ -100,12 +114,18 @@ async function generateAndStoreImage(
   const { data: chargeResult, error: chargeError } = await admin.rpc('consume_user_credits', {
     p_user_id: post.user_id,
     p_amount: model.credits,
-    p_action_type: isIterativeEdit ? 'image_edit' : 'image_generation',
+    p_action_type: isIterativeEdit
+      ? 'image_edit'
+      : productReferenceUrl
+        ? 'product_scene_generation'
+        : 'image_generation',
     p_model_id: model.id,
     p_reference_id: post.id,
     p_description: isIterativeEdit
       ? `Refinamento visual por comando (${model.name})`
-      : `Geração de arte (${model.name}) para publicação`,
+      : productReferenceUrl
+        ? `Ambientação de produto real (${model.name})`
+        : `Geração de arte (${model.name}) para publicação`,
   })
 
   if (chargeError) {
@@ -120,18 +140,26 @@ async function generateAndStoreImage(
   }
 
   try {
-    const candidateModels = isIterativeEdit
-      ? ['google/gemini-3-pro-image-preview', 'google/gemini-2.5-flash-image']
+    const candidateModels = usesMultimodalReference
+      ? Array.from(
+          new Set([
+            model.openRouterId === 'black-forest-labs/flux.2-pro'
+              ? 'google/gemini-3-pro-image-preview'
+              : model.openRouterId,
+            'google/gemini-3-pro-image-preview',
+            'google/gemini-2.5-flash-image',
+          ])
+        )
       : Array.from(new Set([model.openRouterId, 'google/gemini-2.5-flash-image']))
 
     let data: any = null
     let lastError = ''
 
     for (const candidateModel of candidateModels) {
-      const userContent = isIterativeEdit
+      const userContent = activeReferenceUrl
         ? [
             { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: options!.referenceImageUrl! } },
+            { type: 'image_url', image_url: { url: activeReferenceUrl } },
           ]
         : prompt
 

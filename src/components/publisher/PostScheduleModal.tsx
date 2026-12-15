@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { CalendarClock, LoaderCircle, MessageSquare, Send, Sparkles, Wand2 } from 'lucide-react'
+import { CalendarClock, LoaderCircle, MessageSquare, PackageCheck, Send, Sparkles, Wand2 } from 'lucide-react'
 
 export type PostModalPrefill = {
   sherpaId?: SherpaSpecialistId
@@ -47,6 +47,7 @@ export function PostScheduleModal({
   const [promptImage, setPromptImage] = useState('')
   const [briefing, setBriefing] = useState('')
   const [hasCustomFile, setHasCustomFile] = useState(false)
+  const [imageMode, setImageMode] = useState<'reference' | 'final'>('reference')
 
   useEffect(() => {
     if (!open || !prefill) return
@@ -67,6 +68,7 @@ export function PostScheduleModal({
   }
 
   const hasDraft = Boolean(caption.trim())
+  const usesAiImage = !hasCustomFile || imageMode === 'reference'
 
   async function handleGenerateOrRefine() {
     setGeneratingCaption(true)
@@ -101,6 +103,7 @@ export function PostScheduleModal({
     formData.set('caption', caption)
     formData.set('prompt_image', promptImage)
     formData.set('sherpa_id', sherpaId)
+    formData.set('image_mode', imageMode)
     const result = await createSocialPost(formData)
     setPending(false)
 
@@ -114,6 +117,7 @@ export function PostScheduleModal({
     setPromptImage('')
     setBriefing('')
     setHasCustomFile(false)
+    setImageMode('reference')
     onOpenChange(false)
   }
 
@@ -128,7 +132,7 @@ export function PostScheduleModal({
             {intent === 'schedule' ? 'Agendar publicação' : 'Novo post com Conselho de Sherpas'}
           </DialogTitle>
           <DialogDescription>
-            Converse com o Sherpa para criar ou refinar a legenda e a direção de arte anti-alucinação antes de publicar.
+            Converse com o Sherpa, suba a foto real do produto para ambientação em estúdio ou gere a arte do zero.
           </DialogDescription>
         </DialogHeader>
 
@@ -167,7 +171,7 @@ export function PostScheduleModal({
             value={modelId}
             onChange={setModelId}
             walletBalance={walletBalance}
-            multiplier={hasCustomFile ? 0 : 1}
+            multiplier={usesAiImage ? 1 : 0}
           />
 
           <div className="space-y-2 rounded-xl border border-primary/25 bg-primary/[0.04] p-3.5">
@@ -221,7 +225,7 @@ export function PostScheduleModal({
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="prompt_image">Direção de arte visual (engenharia anti-alucinação)</Label>
+            <Label htmlFor="prompt_image">Direção de arte visual (cenário e iluminação)</Label>
             <div className="flex flex-wrap gap-1.5 pb-1">
               {STYLE_PRESETS.map((preset) => (
                 <button
@@ -241,34 +245,66 @@ export function PostScheduleModal({
               rows={2}
               value={promptImage}
               onChange={(e) => setPromptImage(e.target.value)}
-              placeholder="Descreva a cena visual ou deixe o Sherpa estruturar automaticamente..."
+              placeholder="Descreva o cenário desejado (ex.: sobre bancada de mármore iluminada por luz natural)..."
             />
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="image">Ou envie imagem própria (grátis)</Label>
-              <Input
-                id="image"
-                name="image"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => setHasCustomFile(Boolean(e.target.files?.length))}
-              />
+          <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <PackageCheck className="size-3.5 text-primary" />
+              Foto Real do Produto ou Arte Pronta (opcional)
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="scheduled_at">
-                {intent === 'schedule' ? 'Data e hora do agendamento' : 'Agendar para (vazio = agora)'}
-              </Label>
-              <Input
-                id="scheduled_at"
-                name="scheduled_at"
-                type="datetime-local"
-                required={intent === 'schedule'}
-              />
-              <input type="hidden" name="schedule_required" value={intent === 'schedule' ? 'true' : 'false'} />
-            </div>
+            <Input
+              id="image"
+              name="image"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => setHasCustomFile(Boolean(e.target.files?.length))}
+            />
+
+            {hasCustomFile && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setImageMode('reference')}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                    imageMode === 'reference'
+                      ? 'border-primary bg-primary/10 font-medium text-foreground'
+                      : 'border-border bg-background text-muted-foreground'
+                  }`}
+                >
+                  <span className="block font-semibold text-primary">Ambientar Produto com IA</span>
+                  Preserva o produto da foto e cria cenário profissional.
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImageMode('final')}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                    imageMode === 'final'
+                      ? 'border-primary bg-primary/10 font-medium text-foreground'
+                      : 'border-border bg-background text-muted-foreground'
+                  }`}
+                >
+                  <span className="block font-semibold">Arte Final Pronta (Grátis)</span>
+                  Publica exatamente esta imagem sem alterações.
+                </button>
+              </div>
+            )}
+            <input type="hidden" name="image_mode" value={imageMode} />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="scheduled_at">
+              {intent === 'schedule' ? 'Data e hora do agendamento' : 'Agendar para (vazio = publicar agora)'}
+            </Label>
+            <Input
+              id="scheduled_at"
+              name="scheduled_at"
+              type="datetime-local"
+              required={intent === 'schedule'}
+            />
+            <input type="hidden" name="schedule_required" value={intent === 'schedule' ? 'true' : 'false'} />
           </div>
 
           <div className="flex justify-end gap-2 border-t border-border pt-4">
