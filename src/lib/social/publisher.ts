@@ -1,7 +1,7 @@
 import 'server-only'
 
 import { createClient as createAdminSupabase } from '@supabase/supabase-js'
-import { resolveAspectHint, resolveImageModel } from '@/lib/ai/models'
+import { resolveAspectHint, resolveImageModel, type ImageModelOption } from '@/lib/ai/models'
 import { buildAntiHallucinationVisualPrompt } from '@/lib/ai/art-director'
 import type { BrandDna } from '@/lib/brand/dna'
 
@@ -61,6 +61,104 @@ async function graphRequest(path: string, token: string, init?: RequestInit): Pr
   return payload
 }
 
+async function callOpenRouterImagesEndpoint(params: {
+  openRouterKey: string
+  modelId: string
+  prompt: string
+  aspectRatio?: string | null
+  referenceImageUrl?: string | null
+}): Promise<string> {
+  const body: Record<string, unknown> = {
+    model: params.modelId,
+    prompt: params.prompt,
+    n: 1,
+    response_format: 'b64_json',
+  }
+
+  if (params.aspectRatio && ['1:1', '4:5', '9:16', '16:9', '3:4'].includes(params.aspectRatio)) {
+    body.aspect_ratio = params.aspectRatio
+  }
+
+  if (params.referenceImageUrl) {
+    body.input_references = [params.referenceImageUrl]
+  }
+
+  const res = await fetch('https://openrouter.ai/api/v1/images', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${params.openRouterKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+      'X-Title': 'MultiAgentes Studio',
+    },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  })
+
+  const json = await res.json()
+  if (!res.ok || json?.error) {
+    throw new Error(json?.error?.message || `Endpoint /images retornou HTTP ${res.status}`)
+  }
+
+  const first = json?.data?.[0]
+  if (first?.b64_json) {
+    return `data:image/png;base64,${first.b64_json}`
+  }
+  if (first?.url && typeof first.url === 'string') {
+    return first.url
+  }
+
+  throw new Error('O endpoint /api/v1/images não retornou imagem válida.')
+}
+
+async function callOpenRouterChatImageEndpoint(params: {
+  openRouterKey: string
+  modelId: string
+  prompt: string
+  referenceImageUrl?: string | null
+}): Promise<string> {
+  const userContent = params.referenceImageUrl
+    ? [
+        { type: 'text', text: params.prompt },
+        { type: 'image_url', image_url: { url: params.referenceImageUrl } },
+      ]
+    : params.prompt
+
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${params.openRouterKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
+      'X-Title': 'MultiAgentes Studio',
+    },
+    body: JSON.stringify({
+      model: params.modelId,
+      messages: [{ role: 'user', content: userContent }],
+      modalities: ['image', 'text'],
+    }),
+    cache: 'no-store',
+  })
+
+  const json = await res.json()
+  if (!res.ok || json?.error) {
+    throw new Error(json?.error?.message || `Endpoint /chat/completions retornou HTTP ${res.status}`)
+  }
+
+  const message = json?.choices?.[0]?.message
+  const imageDataUrl: string | undefined =
+    message?.images?.[0]?.image_url?.url ||
+    (Array.isArray(message?.content)
+      ? message.content.find((c: { type?: string }) => c.type === 'image_url')?.image_url?.url
+      : undefined)
+
+  if (!imageDataUrl) {
+    throw new Error('O modelo multimodal não retornou nenhuma imagem válida.')
+  }
+
+  return imageDataUrl
+}
+
 async function generateAndStoreImage(
   post: QueuePost,
   options?: { editInstruction?: string; referenceImageUrl?: string | null }
@@ -76,10 +174,7 @@ async function generateAndStoreImage(
   const activeReferenceUrl = isIterativeEdit ? options!.referenceImageUrl! : productReferenceUrl
   const usesMultimodalReference = Boolean(activeReferenceUrl)
 
-  // Motores multimodais Gemini Image suportam referência visual real e edição por instrução
-  const effectiveModelId =
-    usesMultimodalReference && post.model_id === 'flux-pro' ? 'gpt-image' : post.model_id
-  const model = resolveImageModel(effectiveModelId, post.visual_prompt)
+  const model = resolveImageModel(post.model_id, post.visual_prompt, usesMultimodalReference)
   const aspectHint = resolveAspectHint(post.aspect_ratio)
 
   const { data: brandDna } = await admin
@@ -140,66 +235,54 @@ async function generateAndStoreImage(
   }
 
   try {
-    const candidateModels = usesMultimodalReference
-      ? Array.from(
-          new Set([
-            model.openRouterId === 'black-forest-labs/flux.2-pro'
-              ? 'google/gemini-3-pro-image-preview'
-              : model.openRouterId,
-            'google/gemini-3-pro-image-preview',
-            'google/gemini-2.5-flash-image',
-          ])
-        )
-      : Array.from(new Set([model.openRouterId, 'google/gemini-2.5-flash-image']))
+    const attempts: Array<Pick<ImageModelOption, 'openRouterId' | 'apiMode' | 'supportsReferences'>> = [
+      {
+        openRouterId: model.openRouterId,
+        apiMode: model.apiMode,
+        supportsReferences: model.supportsReferences,
+      },
+      {
+        openRouterId: 'google/gemini-3.1-flash-image',
+        apiMode: 'chat',
+        supportsReferences: true,
+      },
+      {
+        openRouterId: 'google/gemini-2.5-flash-image',
+        apiMode: 'chat',
+        supportsReferences: true,
+      },
+    ]
 
-    let data: any = null
-    let lastError = ''
+    let imageDataUrl: string | null = null
+    const errors: string[] = []
 
-    for (const candidateModel of candidateModels) {
-      const userContent = activeReferenceUrl
-        ? [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: activeReferenceUrl } },
-          ]
-        : prompt
-
-      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${openRouterKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://codex-multi-two.vercel.app',
-          'X-Title': 'MultiAgentes Studio',
-        },
-        body: JSON.stringify({
-          model: candidateModel,
-          messages: [{ role: 'user', content: userContent }],
-          modalities: ['image', 'text'],
-        }),
-        cache: 'no-store',
-      })
-
-      const json = await res.json()
-      if (res.ok && !json?.error) {
-        data = json
-        break
+    for (const attempt of attempts) {
+      try {
+        const refToSend = attempt.supportsReferences ? activeReferenceUrl : null
+        if (attempt.apiMode === 'images') {
+          imageDataUrl = await callOpenRouterImagesEndpoint({
+            openRouterKey,
+            modelId: attempt.openRouterId,
+            prompt,
+            aspectRatio: post.aspect_ratio,
+            referenceImageUrl: refToSend,
+          })
+        } else {
+          imageDataUrl = await callOpenRouterChatImageEndpoint({
+            openRouterKey,
+            modelId: attempt.openRouterId,
+            prompt,
+            referenceImageUrl: refToSend,
+          })
+        }
+        if (imageDataUrl) break
+      } catch (err) {
+        errors.push(`${attempt.openRouterId}: ${err instanceof Error ? err.message : String(err)}`)
       }
-      lastError = json?.error?.message || `Falha ao gerar imagem (${res.status})`
     }
-
-    if (!data) {
-      throw new Error(lastError || 'Nenhum provedor de imagem respondeu.')
-    }
-
-    const message = data?.choices?.[0]?.message
-    const imageDataUrl: string | undefined =
-      message?.images?.[0]?.image_url?.url ||
-      (Array.isArray(message?.content)
-        ? message.content.find((c: { type?: string }) => c.type === 'image_url')?.image_url?.url
-        : undefined)
 
     if (!imageDataUrl) {
-      throw new Error('O modelo de IA não retornou nenhuma imagem válida.')
+      throw new Error(errors.join(' | ') || 'Nenhum provedor de imagem respondeu.')
     }
 
     if (imageDataUrl.startsWith('http')) {

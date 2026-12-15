@@ -9,10 +9,6 @@ export type SherpaSpecialist = {
   description: string
   recommendedModelId: string
   defaultVisualDirection: string
-  /**
-   * Regras operacionais de copywriting aplicadas na geração de legendas e lotes do Piloto Automático.
-   * Você pode expandir este bloco com seus Super Prompts de especialista sempre que desejar.
-   */
   publisherCopyRules: string
 }
 
@@ -24,7 +20,7 @@ export const SHERPA_SPECIALISTS: SherpaSpecialist[] = [
     role: 'Conversão & Resposta Direta',
     badge: 'Vendas & Cliques',
     description: 'Focado em ganchos de dor, quebra de objeções e CTA único para gerar ação imediata.',
-    recommendedModelId: 'gpt-image',
+    recommendedModelId: 'nano-banana-3',
     defaultVisualDirection:
       'High-converting commercial visual layout, strong focal point, clean negative space for bold headline typography, studio lighting, modern contrast',
     publisherCopyRules: `ATUE COMO UM COPYWRITER SÊNIOR DE RESPOSTA DIRETA (NÍVEL EUGENE SCHWARTZ / GARY HALBERT).
@@ -44,7 +40,7 @@ REGRAS NEGATIVAS: Nunca escreva títulos como "Gancho:", "CTA:", "Decision:" ou 
     role: 'Autoridade & Posicionamento',
     badge: 'Marca & Confiança',
     description: 'Constrói percepção de alto valor, storytelling autêntico e conexão emocional sem apelo barato.',
-    recommendedModelId: 'flux-pro',
+    recommendedModelId: 'flux-3-1',
     defaultVisualDirection:
       'Editorial lifestyle photography, authentic natural golden hour lighting, shallow depth of field, warm refined color grading, no overlaid text on image',
     publisherCopyRules: `ATUE COMO UM DIRETOR SÊNIOR DE BRANDING E POSICIONAMENTO DE MARCA (NÍVEL MARTY NEUMEIER).
@@ -64,7 +60,7 @@ REGRAS NEGATIVAS: Proibido usar urgência artificial, excesso de emojis ou tom d
     role: 'Alcance, Salvamentos & Viralização',
     badge: 'Orgânico & Escala',
     description: 'Cria listas práticas, insights rápidos e conteúdos altamente salváveis para multiplicar alcance.',
-    recommendedModelId: 'nano-banana',
+    recommendedModelId: 'recraft-v4-flash',
     defaultVisualDirection:
       'Scroll-stopping vibrant modern graphic composition, clean visual hierarchy, bold iconography, high contrast mobile-first framing',
     publisherCopyRules: `ATUE COMO UM ENGENHEIRO DE GROWTH E CONTEÚDO VIRAL PARA INSTAGRAM E FACEBOOK.
@@ -84,7 +80,7 @@ REGRAS NEGATIVAS: Nunca enrole na introdução nem inclua notas técnicas. Entre
     role: 'Campanhas, Achadinhos & Promoções',
     badge: 'Conversão Rápida',
     description: 'Especialista em vitrine de produtos, ancoragem de preço/benefício e urgência real.',
-    recommendedModelId: 'gpt-image',
+    recommendedModelId: 'seedream-5-5',
     defaultVisualDirection:
       'Premium commercial product showcase, clean studio pedestal lighting, vibrant accent highlights, crisp commercial photography',
     publisherCopyRules: `ATUE COMO UM ESPECIALISTA SÊNIOR EM OFERTAS IRRESISTÍVEIS E VAREJO DIGITAL (NÍVEL ALEX HORMOZI).
