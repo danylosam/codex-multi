@@ -2,12 +2,13 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Cable, Dna, LibraryBig, Rocket, Send } from 'lucide-react'
+import { BotMessageSquare, Cable, Dna, LibraryBig, Rocket, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from 'cn'
 
 const navigation = [
   { href: '/workspace/marca', label: 'DNA da Marca', icon: Dna },
+  { href: '/workspace/studio', label: 'Estúdio Livre Multi-IA', icon: BotMessageSquare },
   { href: '/workspace/campanhas', label: 'Campanhas Sprint', icon: Rocket },
   { href: '/workspace/playbooks', label: 'Playbooks Prontos', icon: LibraryBig },
   { href: '/workspace/publisher', label: 'Esteira Social', icon: Send },

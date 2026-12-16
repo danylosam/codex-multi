@@ -1,0 +1,464 @@
+'use client'
+
+import { useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { runStudioChatTurn, runStudioImageGeneration, type StudioTurn } from '@/app/(private)/workspace/studio/actions'
+import { CHAT_BRAINS, STUDIO_QUICK_STARTS } from '@/lib/ai/chat-models'
+import { ASPECT_RATIOS, IMAGE_MODELS } from '@/lib/ai/models'
+import { PostScheduleModal, type PostModalPrefill } from '@/components/publisher/PostScheduleModal'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
+import {
+  Bot,
+  CalendarPlus,
+  Check,
+  Coins,
+  Copy,
+  Dna,
+  Download,
+  ImagePlus,
+  LoaderCircle,
+  MessageSquare,
+  RotateCcw,
+  Send,
+  Sparkles,
+  User,
+} from 'lucide-react'
+
+type UiMessage = StudioTurn & {
+  id: string
+  meta?: string
+  rawPrompt?: string
+}
+
+export function MultiAiStudio({
+  initialBalance,
+  hasBrandDna,
+  brandName,
+}: {
+  initialBalance: number
+  hasBrandDna: boolean
+  brandName?: string | null
+}) {
+  const [balance, setBalance] = useState(initialBalance)
+  const [mode, setMode] = useState<'chat' | 'image'>('chat')
+  const [brainId, setBrainId] = useState('claude-sonnet')
+  const [imageModelId, setImageModelId] = useState('seedream-5-5')
+  const [aspectRatio, setAspectRatio] = useState('4:5')
+  const [useBrandDna, setUseBrandDna] = useState(hasBrandDna)
+  const [input, setInput] = useState('')
+  const [pending, setPending] = useState(false)
+  const [messages, setMessages] = useState<UiMessage[]>([])
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [scheduleOpen, setScheduleOpen] = useState(false)
+  const [schedulePrefill, setSchedulePrefill] = useState<PostModalPrefill | null>(null)
+
+  const bottomRef = useRef<HTMLDivElement | null>(null)
+  const selectedBrain = CHAT_BRAINS.find((b) => b.id === brainId) ?? CHAT_BRAINS[0]
+  const selectedImgModel = IMAGE_MODELS.find((m) => m.id === imageModelId) ?? IMAGE_MODELS[3]
+
+  async function handleSend() {
+    const trimmed = input.trim()
+    if (!trimmed || pending) return
+
+    const userMsg: UiMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: trimmed,
+      meta: mode === 'image' ? `Arte · ${selectedImgModel.name}` : `${selectedBrain.provider} · ${selectedBrain.name}`,
+    }
+
+    const nextMessages = [...messages, userMsg]
+    setMessages(nextMessages)
+    setInput('')
+    setPending(true)
+    setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 50)
+
+    if (mode === 'image') {
+      const res = await runStudioImageGeneration({
+        prompt: trimmed,
+        imageModelId,
+        aspectRatio,
+        useBrandDna,
+      })
+      setPending(false)
+
+      if ('error' in res && res.error) {
+        toast.error('Falha ao gerar arte', { description: res.error })
+        return
+      }
+
+      if ('imageUrl' in res && res.imageUrl) {
+        if (typeof res.newBalance === 'number') setBalance(res.newBalance)
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: 'assistant',
+            content: res.engineeredPrompt || trimmed,
+            imageUrl: res.imageUrl,
+            rawPrompt: res.engineeredPrompt || trimmed,
+            meta: `${res.modelName} · ${aspectRatio}`,
+          },
+        ])
+        setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 80)
+      }
+      return
+    }
+
+    const res = await runStudioChatTurn({
+      brainId,
+      messages: nextMessages.map(({ role, content }) => ({ role, content })),
+      useBrandDna,
+    })
+    setPending(false)
+
+    if ('error' in res && res.error) {
+      toast.error('Não foi possível obter resposta', { description: res.error })
+      return
+    }
+
+    if ('reply' in res && res.reply) {
+      if (typeof res.newBalance === 'number') setBalance(res.newBalance)
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: res.reply,
+          meta: res.brainName,
+        },
+      ])
+      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 80)
+    }
+  }
+
+  function handleCopy(msg: UiMessage) {
+    navigator.clipboard.writeText(msg.content)
+    setCopiedId(msg.id)
+    toast.success('Texto copiado!')
+    setTimeout(() => setCopiedId(null), 2000)
+  }
+
+  function handleSendToPublisher(msg: UiMessage) {
+    if (msg.imageUrl) {
+      setSchedulePrefill({
+        promptImage: msg.rawPrompt || msg.content,
+        caption: '',
+        modelId: imageModelId,
+        aspectRatio,
+      })
+    } else {
+      setSchedulePrefill({
+        caption: msg.content,
+      })
+    }
+    setScheduleOpen(true)
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Barra de Controle Multi-IA */}
+      <Card className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-border bg-muted/40 p-1">
+            <button
+              type="button"
+              onClick={() => setMode('chat')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                mode === 'chat'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <MessageSquare className="size-3.5 text-primary" />
+              Texto & Estratégia
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('image')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                mode === 'image'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <ImagePlus className="size-3.5 text-primary" />
+              Gerar Imagem
+            </button>
+          </div>
+
+          {mode === 'chat' ? (
+            <Select value={brainId} onValueChange={(v) => v && setBrainId(v)}>
+              <SelectTrigger className="h-9 w-[235px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {CHAT_BRAINS.map((b) => (
+                  <SelectItem key={b.id} value={b.id}>
+                    {b.provider} · {b.name} ({b.credits} cr)
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={imageModelId} onValueChange={(v) => v && setImageModelId(v)}>
+                <SelectTrigger className="h-9 w-[225px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {IMAGE_MODELS.filter((m) => m.id !== 'auto').map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.name} ({m.credits} cr)
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={aspectRatio} onValueChange={(v) => v && setAspectRatio(v)}>
+                <SelectTrigger className="h-9 w-[155px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ASPECT_RATIOS.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setUseBrandDna((v) => !v)}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+              useBrandDna
+                ? 'border-primary/40 bg-primary/10 text-primary'
+                : 'border-border bg-background text-muted-foreground hover:text-foreground'
+            }`}
+            title="Injeta automaticamente seu Cofre de DNA da Marca no contexto da IA"
+          >
+            <Dna className="size-3.5" />
+            {useBrandDna ? `DNA: ${brandName || 'Ativo'}` : 'DNA: Desligado'}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Badge variant="outline" className="gap-1.5 border-primary/30 bg-primary/10 px-2.5 py-1 text-xs text-primary">
+            <Coins className="size-3.5" />
+            {balance} créditos
+          </Badge>
+          {messages.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setMessages([])}
+              title="Limpar conversa"
+            >
+              <RotateCcw className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      </Card>
+
+      {/* Área de Conversação */}
+      <Card className="flex min-h-[440px] flex-col justify-between rounded-2xl border border-border p-4 sm:p-6">
+        {messages.length === 0 ? (
+          <div className="my-auto space-y-6 py-6 text-center">
+            <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <Sparkles className="size-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-xl font-semibold">Estúdio Criativo Livre</h2>
+              <p className="mx-auto max-w-lg text-sm text-muted-foreground">
+                Alterne livremente entre <strong>Claude Sonnet 4</strong>, <strong>GPT-4.1</strong>, <strong>Gemini 2.5 Pro</strong>, <strong>Grok 3</strong> ou gere imagens profissionais. Tudo conectado ao seu DNA da Marca.
+              </p>
+            </div>
+
+            <div className="mx-auto grid max-w-3xl gap-2.5 text-left sm:grid-cols-2 lg:grid-cols-3">
+              {STUDIO_QUICK_STARTS.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => {
+                    setMode('chat')
+                    setBrainId(item.brainId)
+                    setInput(item.prompt)
+                  }}
+                  className="rounded-xl border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.04]"
+                >
+                  <span className="block text-xs font-semibold text-foreground">{item.label}</span>
+                  <span className="mt-1 line-clamp-2 block text-[11px] text-muted-foreground">
+                    {item.prompt}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="max-h-[540px] space-y-4 overflow-y-auto pr-1">
+            {messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                {msg.role === 'assistant' && (
+                  <span className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <Bot className="size-4" />
+                  </span>
+                )}
+
+                <div
+                  className={`max-w-[85%] space-y-2.5 rounded-2xl px-4 py-3 text-sm ${
+                    msg.role === 'user'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'border border-border bg-muted/35 text-foreground'
+                  }`}
+                >
+                  {msg.meta && (
+                    <span
+                      className={`block text-[10px] font-semibold uppercase tracking-wider ${
+                        msg.role === 'user' ? 'text-primary-foreground/80' : 'text-primary'
+                      }`}
+                    >
+                      {msg.meta}
+                    </span>
+                  )}
+
+                  {msg.imageUrl && (
+                    <div className="overflow-hidden rounded-xl border border-border bg-background">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={msg.imageUrl}
+                        alt={msg.content}
+                        className="max-h-[420px] w-full object-contain"
+                      />
+                    </div>
+                  )}
+
+                  <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+
+                  {msg.role === 'assistant' && (
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => handleCopy(msg)}
+                      >
+                        {copiedId === msg.id ? (
+                          <><Check className="mr-1 size-3 text-emerald-500" />Copiado</>
+                        ) : (
+                          <><Copy className="mr-1 size-3" />Copiar</>
+                        )}
+                      </Button>
+
+                      {msg.imageUrl && (
+                        <a
+                          href={msg.imageUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <Download className="size-3" />
+                          Abrir / Baixar
+                        </a>
+                      )}
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => handleSendToPublisher(msg)}
+                      >
+                        <CalendarPlus className="mr-1 size-3 text-primary" />
+                        Enviar para Esteira
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {msg.role === 'user' && (
+                  <span className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
+                    <User className="size-4" />
+                  </span>
+                )}
+              </div>
+            ))}
+
+            {pending && (
+              <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
+                <LoaderCircle className="size-4 animate-spin text-primary" />
+                <span>
+                  {mode === 'image'
+                    ? `Gerando arte com ${selectedImgModel.name}…`
+                    : `${selectedBrain.name} está escrevendo…`}
+                </span>
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </div>
+        )}
+
+        {/* Caixa de Entrada */}
+        <div className="mt-5 border-t border-border pt-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <Textarea
+              rows={2}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  handleSend()
+                }
+              }}
+              placeholder={
+                mode === 'image'
+                  ? 'Descreva a imagem que deseja criar (ex.: fotografia editorial de um café especial em mesa de madeira)...'
+                  : `Converse com ${selectedBrain.name} (Enter para enviar, Shift+Enter para nova linha)...`
+              }
+              className="min-h-[60px] flex-1 resize-none"
+            />
+            <Button
+              type="button"
+              onClick={handleSend}
+              disabled={pending || !input.trim()}
+              className="h-11 shrink-0 px-5"
+            >
+              {pending ? (
+                <LoaderCircle className="size-4 animate-spin" />
+              ) : mode === 'image' ? (
+                <>
+                  <ImagePlus className="mr-1.5 size-4" />
+                  Gerar ({selectedImgModel.credits} cr)
+                </>
+              ) : (
+                <>
+                  <Send className="mr-1.5 size-4" />
+                  Enviar ({selectedBrain.credits} cr)
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      <PostScheduleModal
+        open={scheduleOpen}
+        onOpenChange={setScheduleOpen}
+        intent="schedule"
+        walletBalance={balance}
+        prefill={schedulePrefill}
+      />
+    </div>
+  )
+}
