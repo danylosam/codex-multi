@@ -171,6 +171,7 @@ export async function createSocialPost(formData: FormData) {
   const scheduledInput = String(formData.get('scheduled_at') ?? '').trim()
   const scheduleRequired = formData.get('schedule_required') === 'true'
   const imageMode = String(formData.get('image_mode') ?? 'reference').trim()
+  const existingImageUrl = String(formData.get('existing_image_url') ?? '').trim() || null
   const file = formData.get('image')
 
   if (!caption) return { error: 'Escreva uma legenda antes de continuar.' }
@@ -178,7 +179,7 @@ export async function createSocialPost(formData: FormData) {
   if (scheduleRequired && !scheduledInput) return { error: 'Escolha quando a publicação deve ser agendada.' }
 
   const hasFile = file instanceof File && file.size > 0
-  if (!hasFile && !visualPrompt) {
+  if (!hasFile && !existingImageUrl && !visualPrompt) {
     return { error: 'Informe um briefing visual para a IA gerar a imagem ou selecione um arquivo.' }
   }
 
@@ -194,7 +195,7 @@ export async function createSocialPost(formData: FormData) {
   }
 
   const postId = crypto.randomUUID()
-  let imageUrl: string | null = null
+  let imageUrl: string | null = existingImageUrl
   let referenceImageUrl: string | null = null
 
   if (hasFile) {

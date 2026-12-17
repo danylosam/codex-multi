@@ -59,7 +59,7 @@ export function PostScheduleModal({
     if (prefill.briefing !== undefined) setBriefing(prefill.briefing)
     if (prefill.promptImage !== undefined) setPromptImage(prefill.promptImage)
     if (prefill.caption !== undefined) setCaption(prefill.caption)
-    setPrefilledImageUrl(prefill.imageUrl ?? null)
+    setPrefilledImageUrl(prefill.imageUrl ?? null) // <--- Confirme esta linha
   }, [open, prefill])
 
   function handleSherpaSelect(specialist: SherpaSpecialist) {
