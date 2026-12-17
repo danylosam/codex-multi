@@ -22,6 +22,7 @@ export type PostModalPrefill = {
   briefing?: string
   promptImage?: string
   caption?: string
+  imageUrl?: string
 }
 
 export function PostScheduleModal({
@@ -48,6 +49,7 @@ export function PostScheduleModal({
   const [briefing, setBriefing] = useState('')
   const [hasCustomFile, setHasCustomFile] = useState(false)
   const [imageMode, setImageMode] = useState<'reference' | 'final'>('reference')
+  const [prefilledImageUrl, setPrefilledImageUrl] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open || !prefill) return
@@ -57,6 +59,7 @@ export function PostScheduleModal({
     if (prefill.briefing !== undefined) setBriefing(prefill.briefing)
     if (prefill.promptImage !== undefined) setPromptImage(prefill.promptImage)
     if (prefill.caption !== undefined) setCaption(prefill.caption)
+    setPrefilledImageUrl(prefill.imageUrl ?? null)
   }, [open, prefill])
 
   function handleSherpaSelect(specialist: SherpaSpecialist) {
@@ -68,7 +71,7 @@ export function PostScheduleModal({
   }
 
   const hasDraft = Boolean(caption.trim())
-  const usesAiImage = !hasCustomFile || imageMode === 'reference'
+  const usesAiImage = !prefilledImageUrl && (!hasCustomFile || imageMode === 'reference')
 
   async function handleGenerateOrRefine() {
     setGeneratingCaption(true)
@@ -104,6 +107,9 @@ export function PostScheduleModal({
     formData.set('prompt_image', promptImage)
     formData.set('sherpa_id', sherpaId)
     formData.set('image_mode', imageMode)
+    if (prefilledImageUrl) {
+      formData.set('existing_image_url', prefilledImageUrl)
+    }
     const result = await createSocialPost(formData)
     setPending(false)
 
@@ -118,6 +124,7 @@ export function PostScheduleModal({
     setBriefing('')
     setHasCustomFile(false)
     setImageMode('reference')
+    setPrefilledImageUrl(null) // <--- ADICIONE AQUI
     onOpenChange(false)
   }
 
@@ -248,6 +255,27 @@ export function PostScheduleModal({
               placeholder="Descreva o cenário desejado (ex.: sobre bancada de mármore iluminada por luz natural)..."
             />
           </div>
+        
+          {prefilledImageUrl && (
+            <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-3">
+              <div className="flex items-center justify-between text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                <span>Imagem do Estúdio Livre anexada (sem cobrança extra)</span>
+                <button
+                  type="button"
+                  onClick={() => setPrefilledImageUrl(null)}
+                  className="underline hover:opacity-80"
+                >
+                  Remover
+                </button>
+              </div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={prefilledImageUrl}
+                alt="Prévia vinda do Estúdio Livre"
+                className="max-h-48 w-full rounded-lg object-contain bg-background"
+              />
+            </div>
+          )}
 
           <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">

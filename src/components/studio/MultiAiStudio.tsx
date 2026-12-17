@@ -147,6 +147,7 @@ export function MultiAiStudio({
     if (msg.imageUrl) {
       setSchedulePrefill({
         promptImage: msg.rawPrompt || msg.content,
+        imageUrl: msg.imageUrl,
         caption: '',
         modelId: imageModelId,
         aspectRatio,
