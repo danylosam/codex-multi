@@ -1,5 +1,7 @@
 'use client'
 
+import type { CustomStudioShortcut } from '@/lib/ai/studio-architect'
+import { BusinessCalibrationModal } from './BusinessCalibrationModal'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { runStudioChatTurn, runStudioImageGeneration, type StudioTurn } from '@/app/(private)/workspace/studio/actions'
@@ -24,6 +26,7 @@ import {
   MessageSquare,
   RotateCcw,
   Send,
+  SlidersHorizontal,
   Sparkles,
   User,
 } from 'lucide-react'
@@ -38,10 +41,12 @@ export function MultiAiStudio({
   initialBalance,
   hasBrandDna,
   brandName,
+  initialShortcuts = []
 }: {
   initialBalance: number
   hasBrandDna: boolean
   brandName?: string | null
+  initialShortcuts?: CustomStudioShortcut[]
 }) {
   const [balance, setBalance] = useState(initialBalance)
   const [mode, setMode] = useState<'chat' | 'image'>('chat')
@@ -55,6 +60,11 @@ export function MultiAiStudio({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [schedulePrefill, setSchedulePrefill] = useState<PostModalPrefill | null>(null)
+  const [customShortcuts, setCustomShortcuts] = useState<CustomStudioShortcut[]>(initialShortcuts)
+  const [calibrationOpen, setCalibrationOpen] = useState(false)
+  const [shortcutTab, setShortcutTab] = useState<'business' | 'general'>(
+    initialShortcuts.length > 0 ? 'business' : 'general'
+  )
 
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const selectedBrain = CHAT_BRAINS.find((b) => b.id === brainId) ?? CHAT_BRAINS[0]
@@ -247,6 +257,18 @@ export function MultiAiStudio({
             <Dna className="size-3.5" />
             {useBrandDna ? `DNA: ${brandName || 'Ativo'}` : 'DNA: Desligado'}
           </button>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-9 gap-1.5 rounded-xl text-xs"
+            onClick={() => setCalibrationOpen(true)}
+          >
+            <SlidersHorizontal className="size-3.5 text-primary" />
+            {customShortcuts.length > 0 ? 'Recalibrar Negócio' : 'Calibrar Negócio'}
+          </Button>
+
         </div>
 
         <div className="flex items-center gap-2">
@@ -282,24 +304,92 @@ export function MultiAiStudio({
               </p>
             </div>
 
-            <div className="mx-auto grid max-w-3xl gap-2.5 text-left sm:grid-cols-2 lg:grid-cols-3">
-              {STUDIO_QUICK_STARTS.map((item) => (
-                <button
-                  key={item.label}
+            {customShortcuts.length === 0 ? (
+              <div className="mx-auto max-w-2xl rounded-2xl border border-primary/30 bg-primary/[0.05] p-4 text-left">
+                <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">
+                      Crie botões exclusivos para o seu negócio em 60 segundos
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Responda 3 perguntas e o Agente Arquiteto monta 6 atalhos sob medida (texto e imagem) blindados contra erros.
+                    </p>
+                  </div>
+                  <Button type="button" size="sm" onClick={() => setCalibrationOpen(true)} className="shrink-0">
+                    <Sparkles className="mr-1.5 size-3.5" />
+                    Calibrar agora
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex justify-center gap-2">
+                <Button
                   type="button"
-                  onClick={() => {
-                    setMode('chat')
-                    setBrainId(item.brainId)
-                    setInput(item.prompt)
-                  }}
-                  className="rounded-xl border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.04]"
+                  size="sm"
+                  variant={shortcutTab === 'business' ? 'default' : 'outline'}
+                  onClick={() => setShortcutTab('business')}
+                  className="h-8 text-xs"
                 >
-                  <span className="block text-xs font-semibold text-foreground">{item.label}</span>
-                  <span className="mt-1 line-clamp-2 block text-[11px] text-muted-foreground">
-                    {item.prompt}
-                  </span>
-                </button>
-              ))}
+                  Atalhos do Meu Negócio ({customShortcuts.length})
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={shortcutTab === 'general' ? 'default' : 'outline'}
+                  onClick={() => setShortcutTab('general')}
+                  className="h-8 text-xs"
+                >
+                  Outros Formatos
+                </Button>
+              </div>
+            )}
+
+            <div className="mx-auto grid max-w-3xl gap-2.5 text-left sm:grid-cols-2 lg:grid-cols-3">
+              {shortcutTab === 'business' && customShortcuts.length > 0
+                ? customShortcuts.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setMode(item.mode)
+                        if (item.mode === 'image') {
+                          setImageModelId(item.imageModelId)
+                          setAspectRatio(item.aspectRatio)
+                        } else {
+                          setBrainId(item.brainId)
+                        }
+                        setInput(item.starterPrompt)
+                      }}
+                      className="rounded-xl border border-primary/25 bg-primary/[0.03] p-3 text-left transition-colors hover:border-primary/60 hover:bg-primary/[0.08]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">{item.label}</span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {item.mode === 'image' ? 'Arte' : 'Texto'}
+                        </Badge>
+                      </div>
+                      <span className="mt-1 line-clamp-2 block text-[11px] text-muted-foreground">
+                        {item.description}
+                      </span>
+                    </button>
+                  ))
+                : STUDIO_QUICK_STARTS.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        setMode('chat')
+                        setBrainId(item.brainId)
+                        setInput(item.prompt)
+                      }}
+                      className="rounded-xl border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.04]"
+                    >
+                      <span className="block text-xs font-semibold text-foreground">{item.label}</span>
+                      <span className="mt-1 line-clamp-2 block text-[11px] text-muted-foreground">
+                        {item.prompt}
+                      </span>
+                    </button>
+                  ))}
             </div>
           </div>
         ) : (
@@ -460,6 +550,15 @@ export function MultiAiStudio({
         walletBalance={balance}
         prefill={schedulePrefill}
       />
+      <BusinessCalibrationModal
+        open={calibrationOpen}
+        onOpenChange={setCalibrationOpen}
+        onCalibrated={(shortcuts) => {
+          setCustomShortcuts(shortcuts)
+          setShortcutTab('business')
+          setUseBrandDna(true)
+        }}
+      /> 
     </div>
   )
 }
