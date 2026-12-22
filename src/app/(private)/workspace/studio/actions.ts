@@ -94,7 +94,7 @@ Quando o usuário pedir folhetos, roteiros de vídeo/avatar, apresentações, in
 
   try {
     const candidateModels = Array.from(
-      new Set([brain.openRouterId, 'google/gemini-2.5-flash', 'openai/gpt-4o-mini'])
+      new Set([brain.openRouterId, 'openai/gpt-4.1', 'openai/gpt-4o-mini'])
     )
 
     let replyText = ''
@@ -392,7 +392,7 @@ ${brandContext}`
         'X-Title': 'MultiAgentes Studio',
       },
       body: JSON.stringify({
-        model: 'google/gemini-2.5-flash',
+        model: 'openai/gpt-4.1',
         temperature: 0.6,
         messages: [
           { role: 'system', content: systemPrompt },
