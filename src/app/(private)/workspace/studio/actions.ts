@@ -151,6 +151,7 @@ export async function runStudioImageGeneration(params: {
   imageModelId: string
   aspectRatio: string
   useBrandDna: boolean
+  referenceImageUrl?: string | null
 }) {
   const supabase = await createClient()
   const {
@@ -165,11 +166,14 @@ export async function runStudioImageGeneration(params: {
 
   const rawPrompt = params.prompt.trim()
   if (rawPrompt.length < 5) {
-    return { error: 'Descreva a imagem que deseja criar com pelo menos 5 caracteres.' }
+    return { error: 'Descreva a imagem ou a edição desejada com pelo menos 5 caracteres.' }
   }
 
+  const cleanReference = params.referenceImageUrl?.trim() || null
+  const hasReference = Boolean(cleanReference)
+
   const admin = getAdminClient()
-  const model = resolveImageModel(params.imageModelId, rawPrompt, false)
+  const model = resolveImageModel(params.imageModelId, rawPrompt, hasReference)
   const aspectHint = resolveAspectHint(params.aspectRatio)
 
   let brandDna: Partial<BrandDna> | null = null
@@ -178,19 +182,28 @@ export async function runStudioImageGeneration(params: {
     brandDna = (data as Partial<BrandDna> | null) ?? null
   }
 
-  const engineeredPrompt = await buildAntiHallucinationVisualPrompt({
-    rawPrompt,
-    modelId: model.id,
-    brandDna,
-  })
-  const finalPrompt = `${engineeredPrompt} (${aspectHint}).`
+  let finalPrompt = ''
+  let engineeredPrompt = rawPrompt
+
+  if (hasReference) {
+    finalPrompt = `Edit and enhance the provided reference image following this exact instruction: "${rawPrompt}". Preserve the main subject/product identity, shape, proportions, colors, and labels faithfully without inventing or distorting text. Apply professional commercial photography lighting, sharpness, and clean composition (${aspectHint}).`
+  } else {
+    engineeredPrompt = await buildAntiHallucinationVisualPrompt({
+      rawPrompt,
+      modelId: model.id,
+      brandDna,
+    })
+    finalPrompt = `${engineeredPrompt} (${aspectHint}).`
+  }
 
   const { data: chargeResult, error: chargeError } = await admin.rpc('consume_user_credits', {
     p_user_id: user.id,
     p_amount: model.credits,
-    p_action_type: 'studio_image',
+    p_action_type: hasReference ? 'studio_image_edit' : 'studio_image',
     p_model_id: model.id,
-    p_description: `Arte no Estúdio Livre (${model.name})`,
+    p_description: hasReference
+      ? `Edição de imagem no Estúdio Livre (${model.name})`
+      : `Arte no Estúdio Livre (${model.name})`,
   })
 
   if (chargeError) {
@@ -205,9 +218,17 @@ export async function runStudioImageGeneration(params: {
   }
 
   try {
-    const attempts: Array<Pick<ImageModelOption, 'openRouterId' | 'apiMode'>> = [
-      { openRouterId: model.openRouterId, apiMode: model.apiMode },
-      { openRouterId: 'google/gemini-3.1-flash-image', apiMode: 'chat' },
+    const attempts: Array<Pick<ImageModelOption, 'openRouterId' | 'apiMode' | 'supportsReferences'>> = [
+      {
+        openRouterId: model.openRouterId,
+        apiMode: model.apiMode,
+        supportsReferences: model.supportsReferences,
+      },
+      {
+        openRouterId: 'google/gemini-3.1-flash-image',
+        apiMode: 'chat',
+        supportsReferences: true,
+      },
     ]
 
     let imageDataUrl: string | null = null
@@ -215,6 +236,8 @@ export async function runStudioImageGeneration(params: {
 
     for (const attempt of attempts) {
       try {
+        const refToSend = attempt.supportsReferences ? cleanReference : null
+
         if (attempt.apiMode === 'images') {
           const body: Record<string, unknown> = {
             model: attempt.openRouterId,
@@ -224,6 +247,9 @@ export async function runStudioImageGeneration(params: {
           }
           if (['1:1', '4:5', '9:16'].includes(params.aspectRatio)) {
             body.aspect_ratio = params.aspectRatio
+          }
+          if (refToSend) {
+            body.input_references = [refToSend]
           }
           const res = await fetch('https://openrouter.ai/api/v1/images', {
             method: 'POST',
@@ -245,6 +271,13 @@ export async function runStudioImageGeneration(params: {
             lastError = json?.error?.message || `HTTP ${res.status}`
           }
         } else {
+          const userContent = refToSend
+            ? [
+                { type: 'text', text: finalPrompt },
+                { type: 'image_url', image_url: { url: refToSend } },
+              ]
+            : finalPrompt
+
           const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             method: 'POST',
             headers: {
@@ -255,7 +288,7 @@ export async function runStudioImageGeneration(params: {
             },
             body: JSON.stringify({
               model: attempt.openRouterId,
-              messages: [{ role: 'user', content: finalPrompt }],
+              messages: [{ role: 'user', content: userContent }],
               modalities: ['image', 'text'],
             }),
             cache: 'no-store',

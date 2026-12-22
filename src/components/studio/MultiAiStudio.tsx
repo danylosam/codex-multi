@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { Input } from '@/components/ui/input'
 import {
   Bot,
   CalendarPlus,
@@ -22,13 +23,16 @@ import {
   Dna,
   Download,
   ImagePlus,
+  Link2,
   LoaderCircle,
   MessageSquare,
+  Paperclip,
   RotateCcw,
   Send,
   SlidersHorizontal,
   Sparkles,
   User,
+  X,
 } from 'lucide-react'
 
 type UiMessage = StudioTurn & {
@@ -66,20 +70,75 @@ export function MultiAiStudio({
     initialShortcuts.length > 0 ? 'business' : 'general'
   )
 
+  const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null)
+  const [showUrlBar, setShowUrlBar] = useState(false)
+  const [urlDraft, setUrlDraft] = useState('')
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const selectedBrain = CHAT_BRAINS.find((b) => b.id === brainId) ?? CHAT_BRAINS[0]
   const selectedImgModel = IMAGE_MODELS.find((m) => m.id === imageModelId) ?? IMAGE_MODELS[3]
+
+  function readFileAsDataUrl(file: File) {
+    if (!file.type.startsWith('image/')) {
+      toast.error('Envie apenas arquivos de imagem (PNG, JPG ou WebP).')
+      return
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error('A imagem deve ter no máximo 4 MB.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setReferenceImageUrl(reader.result)
+        setMode('image')
+        toast.success('Imagem anexada! Descreva a alteração desejada.')
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  function handlePasteImage(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items
+    if (!items) return
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile()
+        if (file) {
+          e.preventDefault()
+          readFileAsDataUrl(file)
+          return
+        }
+      }
+    }
+  }
+
+  function handleAttachUrl() {
+    const clean = urlDraft.trim()
+    if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
+      toast.error('Cole um link válido começando com http:// ou https://')
+      return
+    }
+    setReferenceImageUrl(clean)
+    setMode('image')
+    setUrlDraft('')
+    setShowUrlBar(false)
+    toast.success('Link da imagem anexado!')
+  }
 
   async function handleSend() {
     const trimmed = input.trim()
     if (!trimmed || pending) return
 
-    const userMsg: UiMessage = {
-      id: crypto.randomUUID(),
-      role: 'user',
-      content: trimmed,
-      meta: mode === 'image' ? `Arte · ${selectedImgModel.name}` : `${selectedBrain.provider} · ${selectedBrain.name}`,
-    }
+    const activeRef = referenceImageUrl
+ const userMsg: UiMessage = {
+   id: crypto.randomUUID(),
+   role: 'user',
+   content: trimmed,
+   imageUrl: activeRef ?? undefined,
+   meta: mode === 'image' ? `Arte · ${selectedImgModel.name}` : `${selectedBrain.provider} · ${selectedBrain.name}`,
+ }
 
     const nextMessages = [...messages, userMsg]
     setMessages(nextMessages)
@@ -88,13 +147,15 @@ export function MultiAiStudio({
     setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 50)
 
     if (mode === 'image') {
-      const res = await runStudioImageGeneration({
-        prompt: trimmed,
-        imageModelId,
-        aspectRatio,
-        useBrandDna,
-      })
-      setPending(false)
+   const res = await runStudioImageGeneration({
+     prompt: trimmed,
+     imageModelId,
+     aspectRatio,
+     useBrandDna,
+     referenceImageUrl: activeRef,
+   })
+   setReferenceImageUrl(null)
+   setPending(false)
 
       if ('error' in res && res.error) {
         toast.error('Falha ao gerar arte', { description: res.error })
@@ -500,12 +561,125 @@ export function MultiAiStudio({
         )}
 
         {/* Caixa de Entrada */}
-        <div className="mt-5 border-t border-border pt-4">
+        <div className="mt-5 space-y-2.5 border-t border-border pt-4">
+          {referenceImageUrl && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/[0.05] p-2.5">
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={referenceImageUrl}
+                  alt="Imagem de referência anexada"
+                  className="size-12 rounded-lg border border-border object-cover bg-background"
+                />
+                <div className="space-y-1">
+                  <span className="block text-xs font-medium text-foreground">
+                    Imagem anexada para edição
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      'Trocar fundo por estúdio limpo e iluminação natural',
+                      'Melhorar nitidez, cores e qualidade comercial',
+                    ].map((quickEdit) => (
+                      <button
+                        key={quickEdit}
+                        type="button"
+                        onClick={() => {
+                          setMode('image')
+                          setInput(quickEdit)
+                        }}
+                        className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                      >
+                        {quickEdit}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="size-7"
+                onClick={() => setReferenceImageUrl(null)}
+                title="Remover imagem anexada"
+              >
+                <X className="size-4" />
+              </Button>
+            </div>
+          )}
+
+          {showUrlBar && (
+            <div className="flex gap-2">
+              <Input
+                value={urlDraft}
+                onChange={(e) => setUrlDraft(e.target.value)}
+                placeholder="Cole o link direto da imagem (https://...)"
+                className="h-9 text-xs"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    handleAttachUrl()
+                  }
+                }}
+              />
+              <Button type="button" size="sm" className="h-9" onClick={handleAttachUrl}>
+                Anexar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-9"
+                onClick={() => setShowUrlBar(false)}
+              >
+                <X className="size-4" />
+              </Button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) readFileAsDataUrl(file)
+                e.target.value = ''
+              }}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 px-2.5 text-[11px]"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Paperclip className="size-3 text-primary" />
+              Subir imagem
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 px-2.5 text-[11px]"
+              onClick={() => setShowUrlBar((v) => !v)}
+            >
+              <Link2 className="size-3 text-primary" />
+              Colar link de imagem
+            </Button>
+            <span className="text-[11px] text-muted-foreground">
+              Ou cole direto com <strong>Ctrl + V</strong> na caixa abaixo
+            </span>
+          </div>
+
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <Textarea
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={handlePasteImage}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
@@ -514,7 +688,7 @@ export function MultiAiStudio({
               }}
               placeholder={
                 mode === 'image'
-                  ? 'Descreva a imagem que deseja criar (ex.: fotografia editorial de um café especial em mesa de madeira)...'
+                  ? 'Descreva a imagem ou o que alterar na foto anexada (ex.: trocar fundo, melhorar nitidez)...'
                   : `Converse com ${selectedBrain.name} (Enter para enviar, Shift+Enter para nova linha)...`
               }
               className="min-h-[60px] flex-1 resize-none"
