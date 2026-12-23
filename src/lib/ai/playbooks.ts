@@ -1,148 +1,130 @@
-import type { SherpaSpecialistId } from './sherpas'
+export type DiscoveryGoalId =
+  | 'todos'
+  | 'vender'
+  | 'atrair'
+  | 'engajamento'
+  | 'autoridade'
+  | 'produto'
+  | 'sem-ideias'
 
-export type PlaybookCategory = 'vendas' | 'branding' | 'growth' | 'achadinhos'
+export const DISCOVERY_GOALS: Array<{ id: DiscoveryGoalId; label: string }> = [
+  { id: 'todos', label: 'Ver todos' },
+  { id: 'vender', label: 'Quero vender mais' },
+  { id: 'atrair', label: 'Quero atrair novos clientes' },
+  { id: 'engajamento', label: 'Quero aumentar meu engajamento' },
+  { id: 'autoridade', label: 'Quero fortalecer minha autoridade' },
+  { id: 'produto', label: 'Quero divulgar um produto' },
+  { id: 'sem-ideias', label: 'Estou sem ideias para publicar' },
+]
 
 export type MarketingPlaybook = {
   id: string
-  category: PlaybookCategory
-  categoryLabel: string
+  category: string
   title: string
-  hookExample: string
-  description: string
-  sherpaId: SherpaSpecialistId
-  recommendedModelId: string
-  aspectRatio: string
-  briefingTemplate: string
-  visualPromptTemplate: string
+  hook: string
+  commercialGoal: string
+  whenToUse: string
+  recommendedFormat: string
+  samplePreview: string
+  aspectRatio: '4:5' | '1:1' | '9:16'
+  sherpaId: string
+  defaultImageModel: string
+  goals: DiscoveryGoalId[]
 }
-
-export const PLAYBOOK_CATEGORIES: Array<{ id: 'all' | PlaybookCategory; label: string }> = [
-  { id: 'all', label: 'Todos os Playbooks' },
-  { id: 'vendas', label: 'Vendas & Conversão' },
-  { id: 'achadinhos', label: 'Achadinhos & Ofertas' },
-  { id: 'growth', label: 'Growth & Salvamentos' },
-  { id: 'branding', label: 'Autoridade & Branding' },
-]
 
 export const MARKETING_PLAYBOOKS: MarketingPlaybook[] = [
   {
-    id: 'achadinho-irresistivel',
-    category: 'achadinhos',
-    categoryLabel: 'Achadinhos & Ofertas',
+    id: 'achadinho-custo-beneficio',
+    category: 'Achadinhos & Ofertas',
     title: 'Achadinho Custo-Benefício que Resolve um Problema',
-    hookExample: '“Você não sabia que precisava disso até ver funcionando…”',
-    description: 'Ideal para afiliados Shopee/Mercado Livre e varejo: destaca utilidade prática, economia e CTA rápido.',
-    sherpaId: 'oferta',
-    recommendedModelId: 'gpt-image',
+    hook: '“Você não sabia que precisava disso até ver funcionando…”',
+    commercialGoal: 'Gerar cliques rápidos e vendas por impulso mostrando utilidade imediata.',
+    whenToUse: 'Quando tiver um produto visual, barato ou que resolve uma dor do dia a dia.',
+    recommendedFormat: 'Post 4:5 ou Reels curto',
+    samplePreview:
+      'Cena limpa do produto em uso real + legenda curta: dor do cotidiano → solução em 1 frase → preço/economia → CTA direto ("Comente QUERO").',
     aspectRatio: '4:5',
-    briefingTemplate:
-      'Crie um post de achadinho irresistível destacando um produto/solução principal da marca {brandName} ({offer}). Mostre o problema cotidiano que ele resolve em segundos, 3 benefícios práticos e finalize com CTA claro para pegar o link.',
-    visualPromptTemplate:
-      'Modern commercial product spotlight on clean studio surface, vibrant accent lighting, crisp high-contrast presentation, mobile social media ad composition',
+    sherpaId: 'oferta',
+    defaultImageModel: 'seedream-5-5',
+    goals: ['vender', 'produto', 'sem-ideias'],
   },
   {
-    id: 'oferta-relampago',
-    category: 'vendas',
-    categoryLabel: 'Vendas & Conversão',
+    id: 'oferta-relampago-ancoragem',
+    category: 'Vendas & Conversão',
     title: 'Oferta Relâmpago com Ancoragem de Valor',
-    hookExample: '“Só hoje: condição especial liberada para quem estava esperando o momento certo.”',
-    description: 'Empilha benefícios, neutraliza a objeção de preço e cria urgência real para fechar vendas hoje.',
-    sherpaId: 'copywriter',
-    recommendedModelId: 'gpt-image',
+    hook: '“Só hoje: condição especial liberada para quem estava esperando o momento certo.”',
+    commercialGoal: 'Converter seguidores indecisos quebrando a objeção de preço com urgência real.',
+    whenToUse: 'Em promoções por tempo limitado, cupons, queima de estoque ou fechamento de mês.',
+    recommendedFormat: 'Arte de Oferta 4:5',
+    samplePreview:
+      'Visual de alto contraste destacando o produto + empilhamento de 3 benefícios + comparação de valor + CTA de escassez.',
     aspectRatio: '4:5',
-    briefingTemplate:
-      'Redija uma copy de oferta especial para {brandName} focada em {offer}. Quebre a principal objeção do público ({audience}), reforce o ganho imediato e faça um CTA direto para compra ou contato no Direct.',
-    visualPromptTemplate:
-      'High-converting promotional visual composition, bold clean studio framing, dramatic rim lighting, space for commercial headline, dark premium aesthetic',
+    sherpaId: 'copywriter',
+    defaultImageModel: 'nano-banana-3',
+    goals: ['vender', 'produto'],
   },
   {
-    id: 'checklist-salva-vidas',
-    category: 'growth',
-    categoryLabel: 'Growth & Salvamentos',
+    id: 'checklist-4-passos',
+    category: 'Growth & Salvamentos',
     title: 'Checklist Prático em 4 Passos (Alta Taxa de Save)',
-    hookExample: '“Salve este post antes de cometer este erro de novo:”',
-    description: 'Entrega uma lista acionável de 4 pontos que faz o seguidor salvar e compartilhar no Direct.',
-    sherpaId: 'growth',
-    recommendedModelId: 'nano-banana',
+    hook: '“Salve este post antes de cometer este erro de novo:”',
+    commercialGoal: 'Aumentar alcance orgânico e salvamentos para atrair público novo qualificado.',
+    whenToUse: 'No meio da semana para educar o seguidor e aquecer a audiência antes de vender.',
+    recommendedFormat: 'Carrossel ou Card 4:5',
+    samplePreview:
+      'Lista direta com 4 passos numerados e aplicáveis na hora + fechamento convidando a salvar e enviar no Direct.',
     aspectRatio: '4:5',
-    briefingTemplate:
-      'Crie um post educativo em formato de checklist com 4 passos práticos para ajudar {audience} a resolver {pains}, conectando naturalmente com a especialidade da {brandName}. Peça para salvar o post no final.',
-    visualPromptTemplate:
-      'Clean modern infographic style visual card, bold minimalist iconography, structured visual hierarchy, vibrant high-contrast background for Instagram feed',
+    sherpaId: 'growth',
+    defaultImageModel: 'nano-banana-3',
+    goals: ['atrair', 'engajamento', 'sem-ideias'],
   },
   {
-    id: 'mito-vs-verdade',
-    category: 'branding',
-    categoryLabel: 'Autoridade & Branding',
+    id: 'tese-contraria-nicho',
+    category: 'Autoridade & Branding',
     title: 'Tese Contrária: O que Ninguém Te Conta no Nicho',
-    hookExample: '“Todo mundo repete essa dica, mas é exatamente isso que trava seu resultado.”',
-    description: 'Posiciona sua marca como líder de pensamento ao desafiar o senso comum do mercado.',
-    sherpaId: 'branding',
-    recommendedModelId: 'flux-pro',
+    hook: '“Todo mundo repete essa dica, mas é exatamente isso que trava seu resultado.”',
+    commercialGoal: 'Posicionar sua marca como referência e gerar comentários de debate saudável.',
+    whenToUse: 'Quando quiser se diferenciar da concorrência e atrair clientes que valorizam qualidade.',
+    recommendedFormat: 'Post Editorial 4:5',
+    samplePreview:
+      'Quebra de mito comum do mercado + explicação clara do método certo + pergunta aberta no final para gerar comentários.',
     aspectRatio: '4:5',
-    briefingTemplate:
-      'Escreva um post de posicionamento e autoridade para {brandName} desmistificando uma crença comum no nicho de {niche}. Mostre a visão profissional da marca sem apelo de venda agressivo e abra espaço para debate nos comentários.',
-    visualPromptTemplate:
-      'Editorial lifestyle photography, confident minimalist workspace or studio atmosphere, warm natural directional light, shallow depth of field, no text',
+    sherpaId: 'branding',
+    defaultImageModel: 'flux-3-1',
+    goals: ['autoridade', 'engajamento'],
   },
   {
-    id: 'antes-depois-transformacao',
-    category: 'vendas',
-    categoryLabel: 'Vendas & Conversão',
+    id: 'contraste-antes-depois',
+    category: 'Vendas & Conversão',
     title: 'Contraste Antes vs. Depois (Cenário Atual → Solução)',
-    hookExample: '“Como era lidar com isso antes vs. depois de aplicar o método certo.”',
-    description: 'Contrasta a frustração atual do cliente com a tranquilidade após usar seu produto ou serviço.',
+    hook: '“A diferença entre improvisar e usar a solução certa está nos detalhes.”',
+    commercialGoal: 'Provar valor visualmente em 2 segundos sem precisar convencer com textos longos.',
+    whenToUse: 'Ideal para produtos de casa, organização, estética, tecnologia ou serviços transformadores.',
+    recommendedFormat: 'Imagem Dividida 4:5',
+    samplePreview:
+      'Arte dividida (problema comum vs. resultado com o produto) + legenda focada na transformação prática + CTA para compra.',
+    aspectRatio: '4:5',
     sherpaId: 'copywriter',
-    recommendedModelId: 'gpt-image',
-    aspectRatio: '4:5',
-    briefingTemplate:
-      'Crie uma legenda contrastando o cenário de dor ({pains}) com a transformação proporcionada por {offer} da {brandName}. Use frases curtas, ritmo ágil e CTA claro no encerramento.',
-    visualPromptTemplate:
-      'Split visual contrast concept showing chaos transforming into clean organized efficiency, sleek modern 3D glass studio lighting, ultra crisp details',
+    defaultImageModel: 'seedream-5-5',
+    goals: ['vender', 'produto', 'atrair'],
   },
   {
-    id: 'top-3-garimpos',
-    category: 'achadinhos',
-    categoryLabel: 'Achadinhos & Ofertas',
+    id: 'top-3-curadoria-semana',
+    category: 'Achadinhos & Ofertas',
     title: 'Top 3 Escolhas da Semana (Curadoria Especializada)',
-    hookExample: '“Testei e filtrei: os 3 itens que realmente valem cada centavo esta semana.”',
-    description: 'Formato de vitrine curada que aumenta autoridade de indicação e gera múltiplos cliques.',
+    hook: '“Testei e separei os 3 melhores da semana para você não jogar dinheiro fora.”',
+    commercialGoal: 'Gerar confiança pela curadoria e multiplicar cliques em mais de um produto.',
+    whenToUse: 'Sextas ou domingos, ou quando estiver sem ideia e quiser um formato que sempre performa.',
+    recommendedFormat: 'Vitrine / Carrossel 4:5',
+    samplePreview:
+      'Seleção ranqueada com 3 itens (1 benefício matador por item) + gancho de economia + CTA para pedir os links.',
+    aspectRatio: '4:5',
     sherpaId: 'oferta',
-    recommendedModelId: 'gpt-image',
-    aspectRatio: '4:5',
-    briefingTemplate:
-      'Monte uma legenda estilo curadoria Top 3 da semana assinada por {brandName}, destacando os diferenciais de {offer} para {audience}, com linguagem próxima e chamada para conferir os links.',
-    visualPromptTemplate:
-      'Three sleek product pedestals arranged in harmonious commercial lighting, vibrant highlights, clean modern e-commerce showcase aesthetic',
-  },
-  {
-    id: 'erros-silenciosos',
-    category: 'growth',
-    categoryLabel: 'Growth & Salvamentos',
-    title: '3 Erros Silenciosos que Custam Tempo e Dinheiro',
-    hookExample: '“Se você faz o item #2, está deixando resultado na mesa todos os dias.”',
-    description: 'Gera curiosidade imediata com gancho numerado e retém leitura até o último tópico.',
-    sherpaId: 'growth',
-    recommendedModelId: 'nano-banana',
-    aspectRatio: '4:5',
-    briefingTemplate:
-      'Redija um post apontando 3 erros comuns que {audience} comete relacionados a {pains} e como evitar cada um deles de forma simples usando a abordagem de {brandName}.',
-    visualPromptTemplate:
-      'Bold modern editorial illustration with warning accent highlights, clean geometric composition, scroll-stopping mobile contrast',
-  },
-  {
-    id: 'bastidores-processo',
-    category: 'branding',
-    categoryLabel: 'Autoridade & Branding',
-    title: 'Bastidores & Critério de Qualidade da Marca',
-    hookExample: '“O que acontece nos bastidores antes de qualquer entrega chegar até você.”',
-    description: 'Humaniza o perfil e prova o cuidado técnico por trás da sua oferta.',
-    sherpaId: 'branding',
-    recommendedModelId: 'flux-pro',
-    aspectRatio: '4:5',
-    briefingTemplate:
-      'Escreva uma narrativa autêntica mostrando os bastidores e o padrão de qualidade de {brandName} ao entregar {offer}. Tom humano, próximo e focado em gerar confiança de longo prazo.',
-    visualPromptTemplate:
-      'Authentic behind-the-scenes documentary style photography, natural golden hour window light, warm tones, realistic textures, no overlaid text',
+    defaultImageModel: 'seedream-5-5',
+    goals: ['vender', 'engajamento', 'sem-ideias', 'autoridade'],
   },
 ]
+
+export function getPlaybookById(id: string): MarketingPlaybook | undefined {
+  return MARKETING_PLAYBOOKS.find((p) => p.id === id)
+}
