@@ -72,6 +72,12 @@ export function MultiAiStudio({
   const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null)
   const [showUrlBar, setShowUrlBar] = useState(false)
   const [urlDraft, setUrlDraft] = useState('')
+  // Etapa 2: Briefing rápido + Edição inline + Prévia Instagram
+  const [briefProduct, setBriefProduct] = useState('')
+  const [briefGoal, setBriefGoal] = useState('Gerar vendas')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingDraft, setEditingDraft] = useState('')
+  const [previewId, setPreviewId] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -131,6 +137,13 @@ export function MultiAiStudio({
     if (!trimmed || pending) return
 
     const activeRef = referenceImageUrl
+    const briefContext =
+      (mode === 'content' || mode === 'bundle') && briefProduct.trim()
+        ? `\n[Contexto rápido] Produto/Tema: ${briefProduct.trim()} | Objetivo: ${briefGoal}`
+        : ''
+
+    const finalPrompt = `${trimmed}${briefContext}`
+
     const userMsg: UiMessage = {
       id: crypto.randomUUID(),
       role: 'user',
@@ -139,7 +152,9 @@ export function MultiAiStudio({
       meta:
         mode === 'image'
           ? `Arte · ${selectedImgModel.name}`
-          : `${selectedBrain.provider} · ${selectedBrain.name}`,
+          : mode === 'bundle'
+            ? `Pacote · ${selectedBrain.name} + ${selectedImgModel.name}`
+            : `${selectedBrain.provider} · ${selectedBrain.name}`,
     }
 
     const nextMessages = [...messages, userMsg]
@@ -184,9 +199,13 @@ export function MultiAiStudio({
 
     const res = await runStudioChatTurn({
       brainId,
-      messages: nextMessages.map(({ role, content }) => ({ role, content })),
+      messages: nextMessages.map((m, idx) => ({
+        role: m.role,
+        content: idx === nextMessages.length - 1 ? finalPrompt : m.content,
+      })),
       useBrandDna,
     })
+
     setPending(false)
 
     if ('error' in res && res.error) {
@@ -577,46 +596,160 @@ export function MultiAiStudio({
                     </div>
                   )}
 
-                  <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                  {editingId === msg.id ? (
+                    <div className="space-y-2">
+                      <Textarea
+                        rows={5}
+                        value={editingDraft}
+                        onChange={(e) => setEditingDraft(e.target.value)}
+                        className="bg-background text-xs"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-xs"
+                          onClick={() => setEditingId(null)}
+                        >
+                          Cancelar
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => {
+                            setMessages((prev) =>
+                              prev.map((m) =>
+                                m.id === msg.id ? { ...m, content: editingDraft } : m
+                              )
+                            )
+                            setEditingId(null)
+                            toast.success('Texto atualizado sem gastar créditos!')
+                          }}
+                        >
+                          Salvar edição
+                        </Button>
+                      </div>
+                    </div>
+                  ) : previewId === msg.id ? (
+                    <div className="mx-auto max-w-[320px] overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-sm">
+                      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                        <div className="flex size-6 items-center justify-center rounded-full bg-primary/15 text-[10px] font-bold text-primary">
+                          {(brandName || 'M').slice(0, 1).toUpperCase()}
+                        </div>
+                        <span className="text-xs font-semibold">
+                          {brandName || 'Sua Marca'}
+                        </span>
+                      </div>
+                      {msg.imageUrl && (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={msg.imageUrl}
+                          alt="Prévia do post"
+                          className="aspect-[4/5] w-full object-cover"
+                        />
+                      )}
+                      <div className="space-y-1 p-3 text-xs leading-relaxed">
+                        <p className="whitespace-pre-wrap">
+                          <span className="mr-1 font-semibold">
+                            {brandName || 'Sua Marca'}
+                          </span>
+                          {msg.content}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                  )}
 
                   {msg.role === 'assistant' && (
-                    <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-xs"
-                        onClick={() => handleCopy(msg)}
-                      >
-                        {copiedId === msg.id ? (
-                          <><Check className="mr-1 size-3 text-emerald-500" />Copiado</>
-                        ) : (
-                          <><Copy className="mr-1 size-3" />Copiar</>
-                        )}
-                      </Button>
-
-                      {msg.imageUrl && (
-                        <a
-                          href={msg.imageUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                    <div className="space-y-2 border-t border-border/70 pt-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => {
+                            setPreviewId(null)
+                            setEditingId(msg.id)
+                            setEditingDraft(msg.content)
+                          }}
                         >
-                          <Download className="size-3" />
-                          Abrir / Baixar
-                        </a>
-                      )}
+                          Editar
+                        </Button>
 
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        className="h-7 px-2.5 text-xs"
-                        onClick={() => handleSendToPublisher(msg)}
-                      >
-                        <CalendarPlus className="mr-1 size-3 text-primary" />
-                        Enviar para Esteira
-                      </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={previewId === msg.id ? 'default' : 'ghost'}
+                          className="h-7 px-2 text-xs"
+                          onClick={() =>
+                            setPreviewId((curr) => (curr === msg.id ? null : msg.id))
+                          }
+                        >
+                          {previewId === msg.id ? 'Ver texto' : 'Prévia Instagram'}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => handleCopy(msg)}
+                        >
+                          {copiedId === msg.id ? (
+                            <>
+                              <Check className="mr-1 size-3 text-emerald-500" />
+                              Copiado
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="mr-1 size-3" />
+                              Copiar
+                            </>
+                          )}
+                        </Button>
+
+                        {msg.imageUrl && (
+                          <a
+                            href={msg.imageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                          >
+                            <Download className="size-3" />
+                            Baixar arte
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background/60 px-2.5 py-2">
+                        <span className="text-[11px] font-medium text-muted-foreground">
+                          Próximo passo:
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-xs"
+                            onClick={() => handleSendToPublisher(msg)}
+                          >
+                            Enviar para Esteira
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-7 px-2.5 text-xs"
+                            onClick={() => handleSendToPublisher(msg)}
+                          >
+                            <CalendarPlus className="mr-1 size-3" />
+                            Agendar publicação
+                          </Button>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -642,6 +775,46 @@ export function MultiAiStudio({
             <div ref={bottomRef} />
           </div>
         )}
+
+        {(mode === 'content' || mode === 'bundle') && (
+            <div className="grid gap-2 rounded-xl border border-border bg-muted/20 p-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-muted-foreground">
+                  Produto ou tema (opcional)
+                </label>
+                <Input
+                  value={briefProduct}
+                  onChange={(e) => setBriefProduct(e.target.value)}
+                  placeholder="Ex.: Organizador de cozinha, oferta da semana..."
+                  className="h-8 bg-background text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-muted-foreground">
+                  Objetivo da publicação
+                </label>
+                <Select value={briefGoal} onValueChange={(v) => v && setBriefGoal(v)}>
+                  <SelectTrigger className="h-8 bg-background text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Gerar vendas" className="text-xs">
+                      Gerar vendas
+                    </SelectItem>
+                    <SelectItem value="Aumentar engajamento" className="text-xs">
+                      Aumentar engajamento
+                    </SelectItem>
+                    <SelectItem value="Construir autoridade" className="text-xs">
+                      Construir autoridade
+                    </SelectItem>
+                    <SelectItem value="Divulgar oferta relâmpago" className="text-xs">
+                      Divulgar oferta relâmpago
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
 
         {/* Caixa de Entrada */}
         <div className="mt-5 space-y-2.5 border-t border-border pt-4">
