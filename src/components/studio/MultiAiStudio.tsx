@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import type { CustomStudioShortcut } from '@/lib/ai/studio-architect'
 import { BusinessCalibrationModal } from './BusinessCalibrationModal'
 import { useRef, useState } from 'react'
@@ -27,9 +28,7 @@ import {
   LoaderCircle,
   MessageSquare,
   Paperclip,
-  RotateCcw,
   Send,
-  SlidersHorizontal,
   Sparkles,
   User,
   X,
@@ -45,7 +44,7 @@ export function MultiAiStudio({
   initialBalance,
   hasBrandDna,
   brandName,
-  initialShortcuts = []
+  initialShortcuts = [],
 }: {
   initialBalance: number
   hasBrandDna: boolean
@@ -53,7 +52,7 @@ export function MultiAiStudio({
   initialShortcuts?: CustomStudioShortcut[]
 }) {
   const [balance, setBalance] = useState(initialBalance)
-  const [mode, setMode] = useState<'chat' | 'image'>('chat')
+  const [mode, setMode] = useState<'content' | 'image' | 'bundle' | 'chat'>('content')
   const [brainId, setBrainId] = useState('claude-sonnet')
   const [imageModelId, setImageModelId] = useState('seedream-5-5')
   const [aspectRatio, setAspectRatio] = useState('4:5')
@@ -132,13 +131,16 @@ export function MultiAiStudio({
     if (!trimmed || pending) return
 
     const activeRef = referenceImageUrl
- const userMsg: UiMessage = {
-   id: crypto.randomUUID(),
-   role: 'user',
-   content: trimmed,
-   imageUrl: activeRef ?? undefined,
-   meta: mode === 'image' ? `Arte · ${selectedImgModel.name}` : `${selectedBrain.provider} · ${selectedBrain.name}`,
- }
+    const userMsg: UiMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: trimmed,
+      imageUrl: activeRef ?? undefined,
+      meta:
+        mode === 'image'
+          ? `Arte · ${selectedImgModel.name}`
+          : `${selectedBrain.provider} · ${selectedBrain.name}`,
+    }
 
     const nextMessages = [...messages, userMsg]
     setMessages(nextMessages)
@@ -147,15 +149,15 @@ export function MultiAiStudio({
     setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 50)
 
     if (mode === 'image') {
-   const res = await runStudioImageGeneration({
-     prompt: trimmed,
-     imageModelId,
-     aspectRatio,
-     useBrandDna,
-     referenceImageUrl: activeRef,
-   })
-   setReferenceImageUrl(null)
-   setPending(false)
+      const res = await runStudioImageGeneration({
+        prompt: trimmed,
+        imageModelId,
+        aspectRatio,
+        useBrandDna,
+        referenceImageUrl: activeRef,
+      })
+      setReferenceImageUrl(null)
+      setPending(false)
 
       if ('error' in res && res.error) {
         toast.error('Falha ao gerar arte', { description: res.error })
@@ -233,123 +235,204 @@ export function MultiAiStudio({
 
   return (
     <div className="space-y-4">
-      {/* Barra de Controle Multi-IA */}
-      <Card className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border p-3.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-border bg-muted/40 p-1">
-            <button
-              type="button"
-              onClick={() => setMode('chat')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                mode === 'chat'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <MessageSquare className="size-3.5 text-primary" />
-              Texto & Estratégia
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('image')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                mode === 'image'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <ImagePlus className="size-3.5 text-primary" />
-              Gerar Imagem
-            </button>
+      {/* Cabeçalho do Hub Multi-IA */}
+      <header className="space-y-4 border-b border-border pb-5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              Estúdio Livre Multi-IA
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Seu hub de criação e produção de marketing conectado à identidade da sua marca.
+            </p>
           </div>
 
-          {mode === 'chat' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant="outline"
+              className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-500"
+            >
+              <Dna className="size-3.5" />
+              {useBrandDna
+                ? brandName
+                  ? `DNA: ${brandName}`
+                  : 'DNA conectado'
+                : 'DNA desligado'}
+            </Badge>
+            <Badge variant="outline" className="gap-1.5 px-2.5 py-1 text-xs font-medium">
+              <Coins className="size-3.5 text-primary" />
+              {balance} créditos
+            </Badge>
+          </div>
+        </div>
+
+        {/* Barra do Hub: Seleção Manual de Modelos */}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/60 p-2.5">
+          <span className="px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Hub de IA:
+          </span>
+
+          {/* Seletor manual de IA de Texto */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">Texto:</span>
             <Select value={brainId} onValueChange={(v) => v && setBrainId(v)}>
-              <SelectTrigger className="h-9 w-[235px] text-xs">
+              <SelectTrigger className="h-8 w-[180px] text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {CHAT_BRAINS.map((b) => (
-                  <SelectItem key={b.id} value={b.id}>
-                    {b.provider} · {b.name} ({b.credits} cr)
+                {CHAT_BRAINS.map((brain) => (
+                  <SelectItem key={brain.id} value={brain.id} className="text-xs">
+                    {brain.name} ({brain.credits} cr)
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <Select value={imageModelId} onValueChange={(v) => v && setImageModelId(v)}>
-                <SelectTrigger className="h-9 w-[225px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {IMAGE_MODELS.filter((m) => m.id !== 'auto').map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      {m.name} ({m.credits} cr)
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+          </div>
+
+          {/* Seletor manual de IA de Imagem */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">Imagem:</span>
+            <Select value={imageModelId} onValueChange={(v) => v && setImageModelId(v)}>
+              <SelectTrigger className="h-8 w-[180px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {IMAGE_MODELS.map((model) => (
+                  <SelectItem key={model.id} value={model.id} className="text-xs">
+                    {model.name} ({model.credits} cr)
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {mode === 'image' && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">Formato:</span>
               <Select value={aspectRatio} onValueChange={(v) => v && setAspectRatio(v)}>
-                <SelectTrigger className="h-9 w-[155px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ASPECT_RATIOS.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      {a.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+  <SelectTrigger className="h-8 w-[100px] text-xs">
+    <SelectValue />
+  </SelectTrigger>
+  <SelectContent>
+    {ASPECT_RATIOS.map((ratio) => (
+      <SelectItem key={ratio.id} value={ratio.id} className="text-xs">
+        {ratio.label}
+      </SelectItem>
+    ))}
+  </SelectContent>
+</Select>
             </div>
           )}
 
           <button
             type="button"
             onClick={() => setUseBrandDna((v) => !v)}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+            className={`ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
               useBrandDna
-                ? 'border-primary/40 bg-primary/10 text-primary'
-                : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                ? 'border-primary/40 bg-primary/10 text-foreground'
+                : 'border-border text-muted-foreground hover:text-foreground'
             }`}
-            title="Injeta automaticamente seu Cofre de DNA da Marca no contexto da IA"
           >
-            <Dna className="size-3.5" />
-            {useBrandDna ? `DNA: ${brandName || 'Ativo'}` : 'DNA: Desligado'}
+            <Dna className="size-3.5 text-primary" />
+            {useBrandDna ? 'Usar DNA' : 'Sem DNA'}
           </button>
+        </div>
 
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-9 gap-1.5 rounded-xl text-xs"
-            onClick={() => setCalibrationOpen(true)}
+        {/* Os 4 Modos de Criação */}
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              id: 'content' as const,
+              title: 'Texto e legenda',
+              desc: 'Conteúdo e copywriting',
+              icon: MessageSquare,
+            },
+            {
+              id: 'image' as const,
+              title: 'Imagem e criativo',
+              desc: 'Artes, produtos e edições',
+              icon: ImagePlus,
+            },
+            {
+              id: 'bundle' as const,
+              title: 'Pacote de conteúdo',
+              desc: 'Texto + arte + variações',
+              icon: Sparkles,
+            },
+            {
+              id: 'chat' as const,
+              title: 'Conversa livre',
+              desc: 'Criação sem roteiro',
+              icon: Bot,
+            },
+          ].map((item) => {
+            const Icon = item.icon
+            const active = mode === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setMode(item.id)}
+                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
+                  active
+                    ? 'border-primary bg-primary/10 text-foreground'
+                    : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                }`}
+              >
+                <div
+                  className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg ${
+                    active ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  <Icon className="size-4" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold leading-tight text-foreground">{item.title}</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">{item.desc}</p>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Faixa enxuta de atalhos rápidos + link para Playbooks */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-muted-foreground">Atalhos rápidos:</span>
+            {[
+              {
+                label: 'Achadinho com Escassez',
+                prompt: 'Crie uma legenda curta e direta com escassez real para um achadinho de casa.',
+                targetMode: 'bundle' as const,
+              },
+              {
+                label: 'Vitrine de Produto',
+                prompt: 'Apresente um produto destacando o principal benefício visual e comercial.',
+                targetMode: 'image' as const,
+              },
+            ].map((s) => (
+              <button
+                key={s.label}
+                type="button"
+                onClick={() => {
+                  setMode(s.targetMode)
+                  setInput(s.prompt)
+                }}
+                className="rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          <Link
+            href="/workspace/playbooks"
+            className="text-xs font-medium text-primary hover:underline"
           >
-            <SlidersHorizontal className="size-3.5 text-primary" />
-            {customShortcuts.length > 0 ? 'Recalibrar Negócio' : 'Calibrar Negócio'}
-          </Button>
-
+            Ver todos os playbooks →
+          </Link>
         </div>
-
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" className="gap-1.5 border-primary/30 bg-primary/10 px-2.5 py-1 text-xs text-primary">
-            <Coins className="size-3.5" />
-            {balance} créditos
-          </Badge>
-          {messages.length > 0 && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => setMessages([])}
-              title="Limpar conversa"
-            >
-              <RotateCcw className="size-3.5" />
-            </Button>
-          )}
-        </div>
-      </Card>
+      </header>
 
       {/* Área de Conversação */}
       <Card className="flex min-h-[440px] flex-col justify-between rounded-2xl border border-border p-4 sm:p-6">
@@ -732,7 +815,7 @@ export function MultiAiStudio({
           setShortcutTab('business')
           setUseBrandDna(true)
         }}
-      /> 
+      />
     </div>
   )
 }
